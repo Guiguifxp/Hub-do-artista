@@ -1,3 +1,7 @@
+/**
+ * Aplicação Express (rotas /api/*, middlewares e erros).
+ * Usada pelo index.js local e exportada para a função serverless da Vercel.
+ */
 import dotenv from 'dotenv';
 import express from 'express';
 import { supabase } from './config/supabase.js';
@@ -5,6 +9,7 @@ import { securityHeaders, corsOptions, generalLimiter } from './middleware/secur
 import agendamentoRoutes from './routes/agendamentoRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import portfolioRoutes from './routes/portfolioRoutes.js';
+import keepAliveRoutes from './routes/keepAliveRoutes.js';
 
 dotenv.config();
 
@@ -34,6 +39,8 @@ app.get('/api/supabase-test', async (req, res) => {
 app.use('/api/agendamentos', agendamentoRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/portfolio', portfolioRoutes);
+// Cron do Vercel: mantém o projeto Supabase ativo (rota pública)
+app.use('/api', keepAliveRoutes);
 
 // Tratamento de rotas não encontradas
 app.use((req, res) => {
