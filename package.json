@@ -2,6 +2,9 @@
   "name": "hub-do-artista",
   "private": true,
   "type": "module",
+  "scripts": {
+    "keep-supabase-awake": "node scripts/keep-supabase-awake.mjs"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.2",
     "cors": "^2.8.6",
