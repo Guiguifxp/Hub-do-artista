@@ -25,6 +25,7 @@ describe('Testes de Agendamento', () => {
       .send({
         datas: datasInvalidas,
         whatsapp_cliente: '11999999999',
+        email_cliente: 'teste@email.com',
         nome_local: 'Teste Local',
         endereco_completo: 'Rua Teste, 123',
         repertorio: 'MPB',
@@ -50,6 +51,7 @@ describe('Testes de Agendamento', () => {
       .send({
         datas: [dataBloqueada],
         whatsapp_cliente: '11999999999',
+        email_cliente: 'teste@email.com',
         nome_local: 'Teste Local',
         endereco_completo: 'Rua Teste, 123',
         repertorio: 'MPB'
@@ -94,6 +96,7 @@ describe('Testes de Agendamento', () => {
       .send({
         datas: [dataTestada],
         whatsapp_cliente: '11888888888',
+        email_cliente: 'teste@email.com',
         nome_local: 'Outro Local',
         endereco_completo: 'Rua Teste, 456',
         repertorio: 'Rock'
@@ -158,6 +161,7 @@ describe('Testes de Agendamento', () => {
       .send({
         datas: [dataFormatada],
         whatsapp_cliente: '11999999999',
+        email_cliente: 'teste@email.com',
         nome_local: 'Local Teste',
         endereco_completo: 'Rua Teste, 789',
         repertorio: 'Jazz',
@@ -200,6 +204,35 @@ describe('Testes de Agendamento', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.error).toBe('Dados inválidos');
+  });
+
+  // Teste 9: E-mail é obrigatório (validação de entrada)
+  test('Deve rejeitar agendamento sem e-mail', async () => {
+    const dataFutura = new Date();
+    dataFutura.setDate(dataFutura.getDate() + 30);
+    const dataFormatada = dataFutura.toISOString().split('T')[0];
+
+    const response = await request(app)
+      .post('/api/agendamentos')
+      .send({
+        datas: [dataFormatada],
+        whatsapp_cliente: '11999999999',
+        // email_cliente ausente de propósito
+        nome_local: 'Local Teste',
+        endereco_completo: 'Rua Teste, 789',
+        repertorio: 'Jazz',
+        horario_inicio: '20:00',
+        horario_fim: '23:00'
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe('Dados inválidos');
+
+    // O detalhe do erro deve apontar o e-mail como campo obrigatório
+    const detalhes = response.body.details || [];
+    const erroEmail = detalhes.find((d) => d.path === 'email_cliente');
+    expect(erroEmail).toBeDefined();
+    expect(erroEmail.msg).toBe('E-mail é obrigatório');
   });
 });
 

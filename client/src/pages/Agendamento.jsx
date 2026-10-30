@@ -10,6 +10,7 @@ import { navigateBack } from '../services/navigation';
 const INPUT_CLASS =
   'w-full px-5 py-4 bg-[var(--color-dark-card)] border border-[var(--color-line)] rounded-xl text-text-primary placeholder:text-text-muted/60 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all';
 
+/** Tela de agendamento (rota /agendamento). Etapas: escolher datas no calendário e preencher os dados do evento. */
 function Agendamento() {
   const navigate = useNavigate();
   const user = useAuth();
@@ -84,6 +85,7 @@ function Agendamento() {
     }
   };
 
+  // Monta os dias do mês atual para a grade do calendário (vazios viram null)
   const getDiasDoMes = () => {
     const ano = mesAtual.getFullYear();
     const mes = mesAtual.getMonth();
@@ -133,6 +135,7 @@ function Agendamento() {
     return datasSelecionadas.includes(dataFormatada);
   };
 
+  // Marca/desmarca uma data (bloqueadas não entram; intervalo máximo de 8 dias)
   const handleSelecionarData = (data) => {
     if (!data || isDataBloqueada(data)) return;
 
@@ -170,6 +173,7 @@ function Agendamento() {
     setMesAtual(new Date(mesAtual.getFullYear(), mesAtual.getMonth() + 1));
   };
 
+  // Avança para a etapa do formulário (exige ao menos uma data)
   const handleProximaEtapa = () => {
     if (datasSelecionadas.length === 0) {
       setError('Selecione ao menos uma data');
@@ -184,11 +188,23 @@ function Agendamento() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
+  // Valida o formulário e envia a solicitação de agendamento
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!formData.whatsapp_cliente.match(/^\d{10,11}$/)) {
       setError('WhatsApp deve conter 10 ou 11 dígitos');
+      return;
+    }
+
+    // E-mail é obrigatório (o back-end valida com isEmail; aqui validamos antes de enviar)
+    if (!formData.email_cliente) {
+      setError('Preencha o e-mail');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email_cliente.trim())) {
+      setError('E-mail inválido');
       return;
     }
 
@@ -459,7 +475,7 @@ function Agendamento() {
                 </div>
                 <div className="animate-cascade" style={{ animationDelay: '80ms' }}>
                   <label className="block text-text-primary font-semibold mb-2">
-                    E-mail (Opcional)
+                    E-mail *
                   </label>
                   <input
                     type="email"
@@ -468,6 +484,7 @@ function Agendamento() {
                     onChange={handleInputChange}
                     placeholder="seu@email.com"
                     className={INPUT_CLASS}
+                    required
                   />
                 </div>
               </div>

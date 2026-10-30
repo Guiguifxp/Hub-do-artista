@@ -66,7 +66,7 @@ export async function criarAgendamento(req, res) {
       nome_cliente: nome_local,
       nome_local,
       whatsapp_cliente,
-      email_cliente: email_cliente || null,
+      email_cliente,
       endereco_local: endereco_completo,
       datas_selecionadas: datas, // Array nativo (coluna do tipo array no banco)
       horario_inicio: horario_inicio || '00:00:00',

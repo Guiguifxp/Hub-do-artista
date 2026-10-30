@@ -27,6 +27,15 @@ export const validateAgendamento = [
   body('whatsapp_cliente')
     .matches(/^\d{10,11}$/)
     .withMessage('WhatsApp deve conter 10 ou 11 dígitos'),
+  body('email_cliente')
+    .trim()
+    .notEmpty()
+    .withMessage('E-mail é obrigatório')
+    .isEmail()
+    .withMessage('E-mail inválido')
+    .normalizeEmail()
+    .isLength({ max: 255 })
+    .withMessage('E-mail muito longo'),
   body('nome_local')
     .trim()
     .notEmpty()
