@@ -18,45 +18,56 @@ const transporter = nodemailer.createTransport({
 });
 
 /**
- * Enviar notificação via WhatsApp
+ * Monta o texto da notificação enviada por WhatsApp.
+ * Reutilizada por `sendWhatsAppNotification` e disponível para testes/outros canais.
+ * @param {object} data - Dados da notificação ({ tipo, nome_local, datas, data, motivo })
+ * @returns {string} mensagem já formatada para o WhatsApp (*negrito* etc.)
+ */
+export function montarMensagemWhatsApp(data = {}) {
+  switch (data.tipo) {
+    case 'confirmacao_recebimento':
+      return `✅ *Solicitação Recebida*\n\nOlá! Recebemos sua solicitação de agendamento para:\n📍 ${data.nome_local}\n📅 Datas: ${data.datas.join(', ')}\n\nEm breve entraremos em contato para confirmar.`;
+    case 'confirmacao_agendamento':
+      return `🎉 *Agendamento Confirmado*\n\nSeu agendamento foi confirmado para:\n📅 ${data.data}\n\nNos vemos em breve!`;
+    case 'recusa_agendamento': {
+      const datas = Array.isArray(data.datas) ? data.datas.join(', ') : data.data;
+      return `❌ *Agendamento Não Confirmado*\n\nInfelizmente não foi possível confirmar seu agendamento para:\n📅 ${datas}\n${
+        data.motivo ? `\nMotivo: ${data.motivo}\n` : ''
+      }\nEntre em contato para verificar outras datas disponíveis.`;
+    }
+    default:
+      return 'Notificação do Hub do Artista';
+  }
+}
+
+/**
+ * Enviar notificação via WhatsApp — fala com a bridge Baileys por HTTP.
+ *
+ * A bridge (`node server/src/whatsapp-bridge.js`) mantém o socket do WhatsApp Web
+ * ligado; aqui só fazemos `POST <WHATSAPP_BRIDGE_URL>/send`.
+ * Sem `WHATSAPP_BRIDGE_URL` configurada, lançamos o erro de configuração para que o
+ * controller caia no fallback de e-mail (comportamento anterior mantido).
+ *
  * @param {string} whatsapp - Número do WhatsApp
  * @param {object} data - Dados da notificação
  */
 export async function sendWhatsAppNotification(whatsapp, data) {
   try {
-    const whatsappApiUrl = process.env.WHATSAPP_API_URL;
-    const whatsappApiKey = process.env.WHATSAPP_API_KEY;
+    const bridgeUrl = (process.env.WHATSAPP_BRIDGE_URL || '').trim();
+    const bridgeSecret = (process.env.WHATSAPP_BRIDGE_SECRET || '').trim();
 
-    if (!whatsappApiUrl || !whatsappApiKey) {
+    if (!bridgeUrl) {
       throw new Error('Configuração de WhatsApp API não encontrada');
     }
 
-    let mensagem = '';
+    const mensagem = montarMensagemWhatsApp(data);
 
-    switch (data.tipo) {
-      case 'confirmacao_recebimento':
-        mensagem = `✅ *Solicitação Recebida*\n\nOlá! Recebemos sua solicitação de agendamento para:\n📍 ${data.nome_local}\n📅 Datas: ${data.datas.join(', ')}\n\nEm breve entraremos em contato para confirmar.`;
-        break;
-      case 'confirmacao_agendamento':
-        mensagem = `🎉 *Agendamento Confirmado*\n\nSeu agendamento foi confirmado para:\n📅 ${data.data}\n\nNos vemos em breve!`;
-        break;
-      case 'recusa_agendamento': {
-        const datas = Array.isArray(data.datas) ? data.datas.join(', ') : data.data;
-        mensagem = `❌ *Agendamento Não Confirmado*\n\nInfelizmente não foi possível confirmar seu agendamento para:\n📅 ${datas}\n${
-          data.motivo ? `\nMotivo: ${data.motivo}\n` : ''
-        }\nEntre em contato para verificar outras datas disponíveis.`;
-        break;
-      }
-      default:
-        mensagem = 'Notificação do Hub do Artista';
-    }
-
-    // Fazer requisição para API do WhatsApp
-    const response = await fetch(whatsappApiUrl, {
+    // Fazer requisição para a bridge local do WhatsApp (Baileys)
+    const response = await fetch(`${bridgeUrl.replace(/\/+$/, '')}/send`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${whatsappApiKey}`,
+        'Authorization': `Bearer ${bridgeSecret}`,
       },
       body: JSON.stringify({
         to: whatsapp,
@@ -65,7 +76,7 @@ export async function sendWhatsAppNotification(whatsapp, data) {
     });
 
     if (!response.ok) {
-      throw new Error(`WhatsApp API retornou status ${response.status}`);
+      throw new Error(`WhatsApp Bridge retornou status ${response.status}`);
     }
 
     return true;
