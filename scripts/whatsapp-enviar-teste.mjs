@@ -45,8 +45,14 @@ async function principal() {
     process.exit(1);
   }
 
-  const { iniciarConexao, aguardarConexao, enviarMensagem, normalizarWhatsapp, obterDirAuth } =
-    whatsappBaileys;
+  const {
+    iniciarConexao,
+    aguardarConexao,
+    enviarMensagem,
+    verificarNumeroNoWhatsapp,
+    normalizarWhatsapp,
+    obterDirAuth,
+  } = whatsappBaileys;
 
   let jid;
 
@@ -84,7 +90,20 @@ async function principal() {
     clearInterval(timerHeartbeat);
     timerHeartbeat = null;
 
-    console.log('\n✅ Conectado. Enviando a mensagem de teste...');
+    console.log('\n🔎 Verificando se o número existe no WhatsApp...');
+
+    // Sem isso, o Baileys devolve um id de mensagem mesmo para número inexistente
+    // (parece enviado, mas nunca chega). O onWhatsApp é a fonte de verdade.
+    const { existe } = await verificarNumeroNoWhatsapp(jid);
+
+    if (!existe) {
+      console.error(
+        `❌ O número ${jid} não está cadastrado no WhatsApp (ou está incorreto). Nada foi enviado.`
+      );
+      process.exit(1);
+    }
+
+    console.log('✅ Número confirmado no WhatsApp. Enviando...');
 
     const { jid: jidFinal, id } = await enviarMensagem(jid, MENSAGEM_DE_TESTE);
 

@@ -264,6 +264,50 @@ export async function enviarMensagem(whatsapp, texto, { timeoutMs = 120_000 } = 
   return { jid, id: resultado?.key?.id ?? null };
 }
 
+/**
+ * Verifica se um número está cadastrado no WhatsApp (antes de enviar).
+ *
+ * Por que existe: `sendMessage` devolve um id mesmo para números inexistentes, mas a
+ * mensagem nunca é entregue. O `onWhatsApp` (USync) é a fonte de verdade.
+ *
+ * Assinatura REAL conferida na versão instalada (`@whiskeysockets/baileys` 7.0.0-rc14):
+ *   - `lib/Socket/socket.d.ts:52` → `onWhatsApp: (...phoneNumber: string[]) => Promise<{ jid: string, exists: boolean }[] | undefined>`
+ *   - `lib/Socket/socket.js:222-246` → recebe os números por REST (`...phoneNumber`), e cada
+ *     item precisa ser string (usa `jid.replace(...)`). Portanto chamamos `onWhatsApp(jid)`
+ *     e NÃO `onWhatsApp([jid])` (array quebraria com TypeError).
+ *   - O filtro `filter(a => !!a.contact)` remove os que não existem: número inexistente
+ *     retorna `[]` (ou `undefined` se o servidor não devolver resultado).
+ *
+ * @param {string|number} numero - telefone do destinatário (DDD + número, com ou sem 55)
+ * @param {{ timeoutMs?: number }} [opcoes]
+ * @returns {Promise<{ existe: boolean, jid: string, jidConfirmado: string|null }>}
+ *   `existe: false` NÃO lança exceção (é uma resposta válida); só erros reais de
+ *   rede/API são propagados.
+ */
+export async function verificarNumeroNoWhatsapp(numero, { timeoutMs = 120_000 } = {}) {
+  const jid = jidDoWhatsapp(numero);
+
+  if (!estaConectado()) {
+    await aguardarConexao(timeoutMs);
+  }
+
+  if (!sock) {
+    throw new Error('Socket do WhatsApp não está disponível para verificar o número');
+  }
+
+  const resultado = await sock.onWhatsApp(jid);
+
+  // Pode vir array (com/sem itens) ou undefined — normalizamos os dois casos
+  const lista = Array.isArray(resultado) ? resultado : [];
+  const encontrado = lista.find((item) => item?.exists !== false && Boolean(item?.jid));
+
+  return {
+    existe: Boolean(encontrado?.exists),
+    jid,
+    jidConfirmado: encontrado?.jid ?? null,
+  };
+}
+
 /** Encerra o socket (usado ao parar a bridge). */
 export async function desconectar() {
   encerrando = true;
@@ -285,6 +329,7 @@ export default {
   iniciarConexao,
   aguardarConexao,
   enviarMensagem,
+  verificarNumeroNoWhatsapp,
   normalizarWhatsapp,
   jidDoWhatsapp,
   estaConectado,
