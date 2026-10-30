@@ -36,6 +36,42 @@ let ultimoQr = null;
 let encerrando = false;
 const aguardandoConexao = new Set();
 
+/** Cache número→jid confirmado (o WhatsApp pode usar um jid diferente do construído). */
+const cacheJidsConfirmados = new Map();
+
+/**
+ * Garante que o jid devolvido pelo `onWhatsApp` tenha domínio.
+ * @param {string|undefined|null} jid
+ * @returns {string|null}
+ */
+function normalizarJidRetornado(jid) {
+  if (!jid || typeof jid !== 'string') return null;
+  return jid.includes('@') ? jid : `${jid}@s.whatsapp.net`;
+}
+
+/**
+ * Consulta o `onWhatsApp` de forma segura (chamada por REST, só strings) e devolve
+ * o primeiro item existente, ou null.
+ * @param {string} jid - jid montado localmente
+ * @param {number} timeoutMs
+ * @returns {Promise<{ jid: string, exists: boolean }|null>}
+ */
+async function consultarOnWhatsApp(jid, timeoutMs = 120_000) {
+  if (!estaConectado()) {
+    await aguardarConexao(timeoutMs);
+  }
+
+  if (!sock) {
+    throw new Error('Socket do WhatsApp não está disponível para consultar o número');
+  }
+
+  const resultado = await sock.onWhatsApp(jid);
+
+  // Pode vir array (com/sem itens) ou undefined — normalizamos os dois casos
+  const lista = Array.isArray(resultado) ? resultado : [];
+  return lista.find((item) => item?.exists !== false && Boolean(item?.jid)) ?? null;
+}
+
 /**
  * Normaliza um número de WhatsApp brasileiro para o formato do jid.
  * - remove tudo que não for dígito;
@@ -240,13 +276,18 @@ export function aguardarConexao(timeoutMs = 120_000) {
 
 /**
  * Envia uma mensagem de texto pelo WhatsApp.
+ *
+ * Resolve o jid REAL do número via `onWhatsApp` antes de enviar (cacheado): enviar para o
+ * jid construído localmente pode deixar a mensagem travada em PENDING (ver
+ * `resolverJidConfirmado`).
+ *
  * @param {string|number} whatsapp - número do destinatário
  * @param {string} texto - conteúdo da mensagem
- * @param {{ timeoutMs?: number }} [opcoes]
+ * @param {{ timeoutMs?: number, resolverJid?: boolean }} [opcoes]
+ *   resolverJid: true (default) confirma o jid antes; false usa o jid construído.
  * @returns {Promise<{ jid: string, id: string|null }>}
  */
-export async function enviarMensagem(whatsapp, texto, { timeoutMs = 120_000 } = {}) {
-  const jid = jidDoWhatsapp(whatsapp);
+export async function enviarMensagem(whatsapp, texto, { timeoutMs = 120_000, resolverJid = true } = {}) {
   const mensagem = String(texto ?? '');
 
   if (!mensagem.trim()) {
@@ -258,6 +299,10 @@ export async function enviarMensagem(whatsapp, texto, { timeoutMs = 120_000 } = 
   if (!sock) {
     throw new Error('Socket do WhatsApp não está disponível');
   }
+
+  const jid = resolverJid
+    ? await resolverJidConfirmado(whatsapp, { timeoutMs })
+    : jidDoWhatsapp(whatsapp);
 
   const resultado = await sock.sendMessage(jid, { text: mensagem });
 
@@ -286,25 +331,229 @@ export async function enviarMensagem(whatsapp, texto, { timeoutMs = 120_000 } = 
  */
 export async function verificarNumeroNoWhatsapp(numero, { timeoutMs = 120_000 } = {}) {
   const jid = jidDoWhatsapp(numero);
-
-  if (!estaConectado()) {
-    await aguardarConexao(timeoutMs);
-  }
-
-  if (!sock) {
-    throw new Error('Socket do WhatsApp não está disponível para verificar o número');
-  }
-
-  const resultado = await sock.onWhatsApp(jid);
-
-  // Pode vir array (com/sem itens) ou undefined — normalizamos os dois casos
-  const lista = Array.isArray(resultado) ? resultado : [];
-  const encontrado = lista.find((item) => item?.exists !== false && Boolean(item?.jid));
+  const encontrado = await consultarOnWhatsApp(jid, timeoutMs);
 
   return {
     existe: Boolean(encontrado?.exists),
     jid,
-    jidConfirmado: encontrado?.jid ?? null,
+    jidConfirmado: normalizarJidRetornado(encontrado?.jid),
+  };
+}
+
+/**
+ * Resolve o jid REAL do WhatsApp para um número e o envia para lá.
+ *
+ * Por que é necessário: o jid montado localmente (`<numero>@s.whatsapp.net`) pode não ser o
+ * jid que o WhatsApp usa. Caso real medido neste projeto: informamos `5561998564519`, mas o
+ * `onWhatsApp` respondeu `556198564519@s.whatsapp.net` — enviar para o jid construído deixava
+ * a mensagem travada em PENDING para sempre (nunca SERVER_ACK/DELIVERY_ACK). O jid devolvido
+ * pelo `onWhatsApp` é a autoridade.
+ *
+ * Resultado é cacheado em memória por número (evita um USync por envio).
+ *
+ * @param {string|number} numero
+ * @param {{ timeoutMs?: number, usarCache?: boolean }} [opcoes]
+ * @returns {Promise<string>} jid confirmado (ou o jid construído, se o número não aparecer)
+ */
+export async function resolverJidConfirmado(numero, { timeoutMs = 120_000, usarCache = true } = {}) {
+  const jidConstruido = jidDoWhatsapp(numero);
+
+  if (usarCache && cacheJidsConfirmados.has(jidConstruido)) {
+    return cacheJidsConfirmados.get(jidConstruido);
+  }
+
+  let jidFinal = jidConstruido;
+
+  try {
+    const encontrado = await consultarOnWhatsApp(jidConstruido, timeoutMs);
+    const confirmado = normalizarJidRetornado(encontrado?.jid);
+    if (encontrado?.exists && confirmado) {
+      jidFinal = confirmado;
+    }
+  } catch (erro) {
+    console.warn(
+      `[whatsapp] Não foi possível confirmar o jid de ${jidConstruido}, usando o construído:`,
+      erro?.message || erro
+    );
+    return jidConstruido; // não cacheia falha de rede
+  }
+
+  cacheJidsConfirmados.set(jidConstruido, jidFinal);
+
+  if (jidFinal !== jidConstruido) {
+    console.log(`[whatsapp] Jid real de ${jidConstruido} é ${jidFinal} (enviando para o confirmado)`);
+  }
+
+  return jidFinal;
+}
+
+/** Códigos de status de mensagem do WhatsApp (`proto.WebMessageInfo.Status`). */
+export const STATUS_MENSAGEM = Object.freeze({
+  ERROR: 0,
+  PENDING: 1,
+  SERVER_ACK: 2,
+  DELIVERY_ACK: 3,
+  READ: 4,
+  PLAYED: 5,
+});
+
+/**
+ * Nome legível de um status numérico do WhatsApp.
+ * @param {number} status
+ * @returns {string}
+ */
+export function nomeStatusMensagem(status) {
+  const entrada = Object.entries(STATUS_MENSAGEM).find(([, valor]) => valor === status);
+  return entrada ? entrada[0] : `status_${status}`;
+}
+
+/**
+ * Envia uma mensagem e ESPERA a confirmação real do servidor do WhatsApp.
+ *
+ * Por que existe: `sendMessage` só devolve um id — que é gerado mesmo quando a mensagem
+ * nunca chega. O status real vem DEPOIS, por eventos:
+ *   - `messages.update` → `{ key, update: { status } }` — caminho dos recibos 1:1
+ *     (confirmado em `lib/Socket/messages-recv.js:1181-1202`, que emite `messages.update`
+ *     com `update.status` derivado de `getStatusFromReceiptType`);
+ *   - `messages.upsert` → eco da própria mensagem enviada (normalmente já PENDING) —
+ *     NÃO é onde os recibos aparecem.
+ * Escutar só `messages.upsert` faz uma mensagem entregue parecer travada em PENDING.
+ *
+ * @param {string|number} whatsapp
+ * @param {string} texto
+ * @param {{ timeoutMs?: number, statusMinimo?: number, timeoutConexaoMs?: number, resolverJid?: boolean }} [opcoes]
+ *   timeoutMs: espera máxima pelo status (default 20s);
+ *   statusMinimo: status considerado confirmado (default 2 = SERVER_ACK; 3 = DELIVERY_ACK);
+ *   resolverJid: true (default) envia para o jid confirmado pelo `onWhatsApp`.
+ * @returns {Promise<{ confirmado: boolean, status: number|null, statusNome: string|null,
+ *   jid: string, id: string|null, eventos: Array<{status: number, statusNome: string, origem: string}> }>}
+ *   Não lança exceção por falta de confirmação (é um resultado válido); só erros reais de
+ *   envio/rede são propagados.
+ */
+export async function enviarMensagemConfirmada(
+  whatsapp,
+  texto,
+  {
+    timeoutMs = 20_000,
+    statusMinimo = STATUS_MENSAGEM.SERVER_ACK,
+    timeoutConexaoMs = 120_000,
+    resolverJid = true,
+  } = {}
+) {
+  const mensagem = String(texto ?? '');
+
+  if (!mensagem.trim()) {
+    throw new Error('Texto da mensagem não pode ser vazio');
+  }
+
+  if (
+    !Number.isInteger(statusMinimo) ||
+    statusMinimo < STATUS_MENSAGEM.PENDING ||
+    statusMinimo > STATUS_MENSAGEM.PLAYED
+  ) {
+    throw new Error(`statusMinimo inválido: ${statusMinimo} (use 1 a 5)`);
+  }
+
+  await aguardarConexao(timeoutConexaoMs);
+
+  const socket = sock;
+  if (!socket) {
+    throw new Error('Socket do WhatsApp não está disponível');
+  }
+
+  // Jid REAL confirmado pelo WhatsApp (o construído localmente pode nunca entregar)
+  const jid = resolverJid
+    ? await resolverJidConfirmado(whatsapp, { timeoutMs: timeoutConexaoMs })
+    : jidDoWhatsapp(whatsapp);
+
+  const eventos = [];
+  const jaRegistrados = new Set();
+  const recebidosAntesDoId = []; // eventos que chegam antes de sabermos o id enviado
+  const alvo = { id: null };
+  let finalizar;
+  const confirmacao = new Promise((resolve) => {
+    finalizar = resolve;
+  });
+
+  const registrar = (status, origem) => {
+    if (typeof status !== 'number') return;
+
+    const chave = `${origem}:${status}`;
+    if (jaRegistrados.has(chave)) return;
+    jaRegistrados.add(chave);
+
+    eventos.push({ status, statusNome: nomeStatusMensagem(status), origem });
+
+    if (status >= statusMinimo) {
+      finalizar({ confirmado: true, status });
+    }
+  };
+
+  const anotar = (id, status, origem) => {
+    if (!id) return;
+
+    if (!alvo.id) {
+      recebidosAntesDoId.push({ id, status, origem });
+      return;
+    }
+
+    if (id === alvo.id) registrar(status, origem);
+  };
+
+  const onMessagesUpdate = (atualizacoes) => {
+    for (const item of atualizacoes || []) {
+      anotar(item?.key?.id, item?.update?.status, 'messages.update');
+    }
+  };
+
+  const onMessagesUpsert = (pacote) => {
+    for (const msg of pacote?.messages || []) {
+      anotar(msg?.key?.id, msg?.status, 'messages.upsert');
+    }
+  };
+
+  socket.ev.on('messages.update', onMessagesUpdate);
+  socket.ev.on('messages.upsert', onMessagesUpsert);
+
+  const removerListeners = () => {
+    try {
+      socket.ev.off('messages.update', onMessagesUpdate);
+      socket.ev.off('messages.upsert', onMessagesUpsert);
+    } catch {
+      // EventEmitter sem .off: os listeners morrem junto com o socket
+    }
+  };
+
+  let enviada;
+
+  try {
+    enviada = await socket.sendMessage(jid, { text: mensagem });
+    alvo.id = enviada?.key?.id ?? null;
+
+    // Aplica eventos que chegaram antes de conhecermos o id (caso raro, mas possível)
+    for (const recebido of recebidosAntesDoId) {
+      if (recebido.id === alvo.id) registrar(recebido.status, recebido.origem);
+    }
+  } catch (erro) {
+    removerListeners();
+    throw erro;
+  }
+
+  const expiracao = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ confirmado: false, status: null }), timeoutMs);
+    if (typeof timer?.unref === 'function') timer.unref();
+  });
+
+  const resultado = await Promise.race([confirmacao, expiracao]);
+  removerListeners();
+
+  return {
+    confirmado: resultado.confirmado,
+    status: resultado.status,
+    statusNome: typeof resultado.status === 'number' ? nomeStatusMensagem(resultado.status) : null,
+    jid,
+    id: alvo.id,
+    eventos,
   };
 }
 
@@ -329,11 +578,15 @@ export default {
   iniciarConexao,
   aguardarConexao,
   enviarMensagem,
+  enviarMensagemConfirmada,
   verificarNumeroNoWhatsapp,
+  resolverJidConfirmado,
   normalizarWhatsapp,
   jidDoWhatsapp,
   estaConectado,
   obterQrPendente,
   obterDirAuth,
   desconectar,
+  STATUS_MENSAGEM,
+  nomeStatusMensagem,
 };

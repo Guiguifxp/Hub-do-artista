@@ -18,6 +18,7 @@
 const NUMERO_DE_TESTE_PADRAO = null;
 const MENSAGEM_DE_TESTE = '✅ Teste do Hub do Artista: integração de WhatsApp funcionando.';
 const TIMEOUT_QR_MS = 180_000; // 3 minutos para escanear o QR
+const TIMEOUT_CONFIRMACAO_MS = 20_000; // 20s esperando o status do servidor (SERVER_ACK+)
 
 function uso() {
   console.log('Uso: node scripts/whatsapp-enviar-teste.mjs <numero>');
@@ -48,10 +49,11 @@ async function principal() {
   const {
     iniciarConexao,
     aguardarConexao,
-    enviarMensagem,
+    enviarMensagemConfirmada,
     verificarNumeroNoWhatsapp,
     normalizarWhatsapp,
     obterDirAuth,
+    STATUS_MENSAGEM,
   } = whatsappBaileys;
 
   let jid;
@@ -94,7 +96,7 @@ async function principal() {
 
     // Sem isso, o Baileys devolve um id de mensagem mesmo para número inexistente
     // (parece enviado, mas nunca chega). O onWhatsApp é a fonte de verdade.
-    const { existe } = await verificarNumeroNoWhatsapp(jid);
+    const { existe, jidConfirmado } = await verificarNumeroNoWhatsapp(jid);
 
     if (!existe) {
       console.error(
@@ -103,12 +105,46 @@ async function principal() {
       process.exit(1);
     }
 
-    console.log('✅ Número confirmado no WhatsApp. Enviando...');
+    if (jidConfirmado && jidConfirmado !== jid) {
+      console.log(`ℹ️  O WhatsApp registra este contato como ${jidConfirmado} (você informou ${jid}).`);
+      console.log('   Enviando para o jid confirmado — o construído localmente não era entregue.');
+    }
 
-    const { jid: jidFinal, id } = await enviarMensagem(jid, MENSAGEM_DE_TESTE);
+    console.log('✅ Número confirmado no WhatsApp. Enviando e aguardando confirmação do servidor...');
 
-    console.log(`\n✅ Mensagem enviada para ${jidFinal} (id: ${id || 'n/d'}).`);
-    console.log('   Confira o WhatsApp do número de destino.\n');
+    // enviarMensagemConfirmada escuta messages.update (recibos) — sendMessage sozinho
+    // devolve um id mesmo quando nada é entregue, e resolve o jid real antes de enviar.
+    const resultado = await enviarMensagemConfirmada(jid, MENSAGEM_DE_TESTE, {
+      timeoutMs: TIMEOUT_CONFIRMACAO_MS,
+      statusMinimo: STATUS_MENSAGEM.SERVER_ACK,
+    });
+
+    const statusObservados = resultado.eventos.length
+      ? resultado.eventos.map((e) => `${e.statusNome}(${e.origem})`).join(' → ')
+      : '(nenhum status recebido)';
+
+    if (!resultado.confirmado) {
+      console.error(
+        `\n❌ Mensagem NÃO confirmada pelo servidor do WhatsApp em ${TIMEOUT_CONFIRMACAO_MS / 1000}s.`
+      );
+      console.error(`   id: ${resultado.id || 'n/d'} | status observados: ${statusObservados}`);
+      console.error('   A mensagem pode não ter sido entregue — NÃO trate como enviada.\n');
+      process.exit(1);
+    }
+
+    console.log(
+      `\n✅ Mensagem confirmada pelo servidor do WhatsApp: ${resultado.statusNome} (status ${resultado.status}).`
+    );
+    console.log(`   Para: ${resultado.jid} | id: ${resultado.id || 'n/d'}`);
+    console.log(`   Status observados: ${statusObservados}`);
+
+    if (resultado.status < STATUS_MENSAGEM.DELIVERY_ACK) {
+      console.log(
+        '   Obs.: o servidor aceitou a mensagem (SERVER_ACK). A confirmação de ENTREGA no aparelho pode chegar depois.'
+      );
+    }
+
+    console.log('');
 
     process.exit(0);
   } catch (erro) {
