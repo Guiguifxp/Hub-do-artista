@@ -15,6 +15,7 @@ import { useTheme } from '../hooks/useTheme';
 import PillBar, { CTA_PRIMARY, CTA_SECONDARY } from '../components/PillBar';
 import { navigateTo } from '../services/navigation';
 
+/** Painel do administrador (rotas /admin*). Gerencia agendamentos e mídias do portfólio. */
 function AdminDashboard({ initialTab = 'agendamentos' }) {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
@@ -37,6 +38,7 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
     }
   }, [activeTab, filtroStatus]);
 
+  // Busca os agendamentos na API (respeitando o filtro de status)
   const carregarAgendamentos = async () => {
     try {
       setLoading(true);
@@ -66,6 +68,7 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
     }
   };
 
+  // Abre o modal de confirmação para confirmar ou recusar um agendamento
   const handleAtualizarStatus = async (id, novoStatus) => {
     setMotivoCancelamento('');
     setShowConfirmModal(true);
@@ -74,10 +77,11 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
       status: novoStatus,
       message: novoStatus === 'CONFIRMADO'
         ? 'Deseja realmente confirmar este agendamento? O cliente será notificado.'
-        : 'Deseja realmente recusar este agendamento? O cliente será notificado.',
+        : 'Deseja realmente marcar este agendamento como recusado? Nenhuma mensagem será enviada ao cliente.',
     });
   };
 
+  // Confirma a ação do modal (envia o novo status e o motivo, se houver)
   const confirmarAcao = async () => {
     if (!confirmAction) return;
 
@@ -97,6 +101,7 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
     }
   };
 
+  // Valida o tipo do arquivo e faz o upload da mídia para o portfólio
   const handleUploadMidia = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -132,6 +137,7 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
     }
   };
 
+  // Pede confirmação e deleta a mídia do portfólio
   const handleDeletarMidia = async (id) => {
     if (!confirm('Deseja realmente deletar esta mídia?')) return;
 
@@ -436,12 +442,12 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
                 <textarea
                   value={motivoCancelamento}
                   onChange={(e) => setMotivoCancelamento(e.target.value)}
-                  placeholder="Informe o motivo da recusa para o cliente (pode deixar em branco)"
+                  placeholder="Informe o motivo da recusa (apenas para seu registro, pode deixar em branco)"
                   rows={3}
                   className="w-full px-5 py-4 bg-[var(--color-dark-card)] border border-[var(--color-line)] rounded-xl text-text-primary placeholder:text-text-muted/60 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all resize-none"
                 />
                 <p className="text-text-muted text-xs mt-2 ml-1">
-                  Se preenchido, este motivo será incluído na notificação enviada ao cliente.
+                  Este motivo fica apenas no seu registro — nenhuma notificação é enviada ao cliente.
                 </p>
               </div>
             )}

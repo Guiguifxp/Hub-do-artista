@@ -319,45 +319,11 @@ export async function atualizarStatusAgendamento(req, res) {
       }
     }
 
-    // Se recusado, notificar cliente (o motivo, quando informado, vai na mensagem)
-    if (status === 'RECUSADO') {
-      const datas = agendamento.datas_selecionadas || [];
-      const motivo = dadosAtualizacao.motivo_cancelamento;
-
-      try {
-        await sendWhatsAppNotification(agendamento.whatsapp_cliente, {
-          tipo: 'recusa_agendamento',
-          nome_cliente: agendamento.nome_cliente,
-          datas,
-          motivo,
-        });
-        
-        await supabase
-          .from('solicitacoes_agendamento')
-          .update({ notificacao_whatsapp_enviada: true })
-          .eq('id', id);
-      } catch (whatsappError) {
-        console.error('Erro ao enviar notificação de recusa:', whatsappError);
-        
-        if (agendamento.email_cliente) {
-          try {
-            await sendEmailFallback(agendamento.email_cliente, {
-              tipo: 'recusa_agendamento',
-              nome_cliente: agendamento.nome_cliente,
-              datas,
-              motivo,
-            });
-            
-            await supabase
-              .from('solicitacoes_agendamento')
-              .update({ notificacao_email_enviada: true })
-              .eq('id', id);
-          } catch (emailError) {
-            console.error('Erro no fallback de e-mail:', emailError);
-          }
-        }
-      }
-    }
+    // RECUSADO: NÃO notifica o cliente (nem WhatsApp, nem e-mail).
+    // A recusa é combinada à parte pelo administrador na conversa do WhatsApp; aqui o
+    // painel só registra a decisão (status RECUSADO + motivo_cancelamento interno).
+    // Por isso as flags notificacao_whatsapp_enviada/notificacao_email_enviada ficam
+    // intocadas neste caminho — nada foi enviado.
 
     return res.status(200).json({
       message: 'Status atualizado com sucesso',
