@@ -177,10 +177,10 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
     return d.toLocaleString('pt-BR');
   };
 
-  const DetalheItem = ({ label, value }) => (
+  const DetalheItem = ({ label, value, valueClassName = 'text-text-primary' }) => (
     <div>
       <p className="text-text-muted text-sm mb-1">{label}</p>
-      <p className="text-text-primary">{value || 'Não informado'}</p>
+      <p className={valueClassName}>{value || 'Não informado'}</p>
     </div>
   );
 
@@ -325,6 +325,21 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
                             <DetalheItem label="Status" value={agendamento.status} />
                             <DetalheItem label="Local do evento" value={agendamento.nome_local || agendamento.nome_cliente} />
                             <DetalheItem label="Repertório" value={agendamento.repertorio} />
+                            {/* Status real das notificações (flags gravadas pelo back-end) */}
+                            <DetalheItem
+                              label="Notificação WhatsApp"
+                              value={agendamento.notificacao_whatsapp_enviada ? 'Enviada ✓' : 'Não enviada'}
+                              valueClassName={
+                                agendamento.notificacao_whatsapp_enviada ? 'text-status-success' : 'text-status-error'
+                              }
+                            />
+                            <DetalheItem
+                              label="Notificação por e-mail"
+                              value={agendamento.notificacao_email_enviada ? 'Enviado ✓' : 'Não enviado'}
+                              valueClassName={
+                                agendamento.notificacao_email_enviada ? 'text-status-success' : 'text-text-muted'
+                              }
+                            />
                           </div>
 
                           {agendamento.detalhes_adicionais && (

@@ -118,7 +118,9 @@ export async function criarAgendamento(req, res) {
       }
     }
 
-    // Atualizar flags de notificação
+    // Atualizar flags de notificação.
+    // INVARIANTE: `whatsappEnviado` só vira true quando `sendWhatsAppNotification` resolve —
+    // e ela agora só resolve com ENTREGA CONFIRMADA (SERVER_ACK/DELIVERY_ACK vindo da bridge).
     if (whatsappEnviado || emailEnviado) {
       await supabase
         .from('solicitacoes_agendamento')

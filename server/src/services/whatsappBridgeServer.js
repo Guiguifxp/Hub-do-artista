@@ -8,7 +8,19 @@
  * Endpoints:
  *   GET  /health  → 200 { status: 'ok', connected, qrPending }        (público)
  *   GET  /qr      → 200 { pending, qr, terminal }                     (Bearer)
- *   POST /send    → 200 { ok: true, to, jid, messageId } | 500        (Bearer)
+ *   POST /send    → contrato abaixo                                    (Bearer)
+ *
+ * CONTRATO do POST /send (corpo { to, message }):
+ *   - 200 `{ ok: true,  confirmado: true,  status, statusNome, to, jid, messageId }`
+ *       → mensagem confirmada pelo WhatsApp (status >= SERVER_ACK, normalmente
+ *         SERVER_ACK(2) ou DELIVERY_ACK(3)). Só nesse caso o caller deve marcar
+ *         `notificacao_whatsapp_enviada = true`.
+ *   - 502 `{ ok: false, confirmado: false, status, statusNome, to, jid, messageId, error }`
+ *       → a mensagem foi aceita localmente mas NÃO houve confirmação do servidor dentro do
+ *         timeout (status PENDING/desconhecido). NÃO é sucesso: o caller deve tratar como
+ *         falha e cair no fallback de e-mail.
+ *   - 400 campos faltando · 401 segredo ausente/errado · 503 WhatsApp desconectado
+ *     · 500 erro inesperado no envio.
  *
  * Segurança: todas as rotas sensíveis exigem `Authorization: Bearer <WHATSAPP_BRIDGE_SECRET>`.
  * Sem o segredo definido no env, a bridge recusa os envios (401).
@@ -18,13 +30,16 @@ import crypto from 'node:crypto';
 import qrcode from 'qrcode-terminal';
 import {
   iniciarConexao,
-  enviarMensagem,
+  enviarMensagemConfirmada,
   estaConectado,
   obterQrPendente,
   obterDirAuth,
 } from './whatsappBaileys.js';
 
 const PORTA_PADRAO = 3001;
+
+/** Tempo máximo esperando SERVER_ACK/DELIVERY_ACK antes de responder 502. */
+const TIMEOUT_CONFIRMACAO_PADRAO_MS = 20_000;
 
 const lerSegredo = () => String(process.env.WHATSAPP_BRIDGE_SECRET || '').trim();
 
@@ -96,26 +111,58 @@ export function criarAppBridge() {
   });
 
   // Envio de mensagem (chamado pelo notificationService do back-end)
+  // Contrato documentado no topo do arquivo: 200 só com `confirmado: true`.
   app.post('/send', exigirSegredo, async (req, res) => {
     const { to, message } = req.body || {};
 
     if (!to || !message) {
-      return res.status(400).json({ ok: false, error: 'Campos "to" e "message" são obrigatórios' });
+      return res.status(400).json({ ok: false, confirmado: false, error: 'Campos "to" e "message" são obrigatórios' });
     }
 
     if (!estaConectado()) {
       return res.status(503).json({
         ok: false,
+        confirmado: false,
         error: 'WhatsApp não conectado. Escaneie o QR Code no terminal da bridge e tente novamente.',
       });
     }
 
+    const timeoutMs = Number(process.env.WHATSAPP_CONFIRMACAO_TIMEOUT_MS) || TIMEOUT_CONFIRMACAO_PADRAO_MS;
+
     try {
-      const { jid, id } = await enviarMensagem(to, message);
-      return res.status(200).json({ ok: true, to, jid, messageId: id });
+      // enviarMensagemConfirmada resolve o jid real (onWhatsApp) e espera SERVER_ACK/DELIVERY_ACK
+      const resultado = await enviarMensagemConfirmada(to, message, { timeoutMs });
+
+      const base = {
+        to,
+        jid: resultado.jid,
+        messageId: resultado.id,
+        status: resultado.status,
+        statusNome: resultado.statusNome,
+        eventos: resultado.eventos,
+      };
+
+      if (!resultado.confirmado) {
+        console.warn(
+          `[bridge] Mensagem para ${resultado.jid} NÃO confirmada em ${timeoutMs}ms ` +
+            `(status: ${resultado.statusNome ?? 'nenhum'})`
+        );
+        return res.status(502).json({
+          ...base,
+          ok: false,
+          confirmado: false,
+          error: 'Mensagem não confirmada pelo servidor do WhatsApp (sem SERVER_ACK/DELIVERY_ACK no prazo)',
+        });
+      }
+
+      return res.status(200).json({ ...base, ok: true, confirmado: true });
     } catch (erro) {
       console.error('[bridge] Erro ao enviar mensagem:', erro?.message || erro);
-      return res.status(500).json({ ok: false, error: erro?.message || 'Falha ao enviar a mensagem' });
+      return res.status(500).json({
+        ok: false,
+        confirmado: false,
+        error: erro?.message || 'Falha ao enviar a mensagem',
+      });
     }
   });
 

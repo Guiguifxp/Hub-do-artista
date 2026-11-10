@@ -18,19 +18,52 @@ const transporter = nodemailer.createTransport({
 });
 
 /**
+ * Formata as datas de um agendamento para texto legível.
+ * Aceita `datas` (array, formato que o controller envia), `datas` escalar ou `data`
+ * (formato antigo) — assim a mensagem nunca imprime "undefined".
+ * @param {object} data
+ * @returns {string}
+ */
+const formatarDatas = (data = {}) => {
+  if (Array.isArray(data.datas)) {
+    return data.datas.filter(Boolean).join(', ');
+  }
+  if (data.datas) {
+    return String(data.datas);
+  }
+  if (data.data) {
+    return String(data.data);
+  }
+  return 'data a confirmar';
+};
+
+/**
  * Monta o texto da notificação enviada por WhatsApp.
  * Reutilizada por `sendWhatsAppNotification` e disponível para testes/outros canais.
- * @param {object} data - Dados da notificação ({ tipo, nome_local, datas, data, motivo })
+ * @param {object} data - Dados da notificação ({ tipo, nome_local, datas, motivo })
  * @returns {string} mensagem já formatada para o WhatsApp (*negrito* etc.)
  */
 export function montarMensagemWhatsApp(data = {}) {
   switch (data.tipo) {
     case 'confirmacao_recebimento':
-      return `✅ *Solicitação Recebida*\n\nOlá! Recebemos sua solicitação de agendamento para:\n📍 ${data.nome_local}\n📅 Datas: ${data.datas.join(', ')}\n\nEm breve entraremos em contato para confirmar.`;
+      return (
+        `✅ *Solicitação Recebida*\n\n` +
+        `Olá! Recebemos seu pedido de agendamento:\n` +
+        `📍 ${data.nome_local || 'Local a confirmar'}\n` +
+        `📅 ${formatarDatas(data)}\n\n` +
+        `Seu pedido está em análise e a confirmação chegará por aqui mesmo, neste WhatsApp.\n` +
+        `Obrigado pelo contato! 🎶`
+      );
     case 'confirmacao_agendamento':
-      return `🎉 *Agendamento Confirmado*\n\nSeu agendamento foi confirmado para:\n📅 ${data.data}\n\nNos vemos em breve!`;
+      return (
+        `🎉 *Agendamento Confirmado*\n\n` +
+        `Seu agendamento está confirmado para:\n` +
+        `📅 ${formatarDatas(data)}\n\n` +
+        `Qualquer ajuste, é só responder esta conversa.\n` +
+        `Nos vemos em breve! 🎶`
+      );
     case 'recusa_agendamento': {
-      const datas = Array.isArray(data.datas) ? data.datas.join(', ') : data.data;
+      const datas = formatarDatas(data);
       return `❌ *Agendamento Não Confirmado*\n\nInfelizmente não foi possível confirmar seu agendamento para:\n📅 ${datas}\n${
         data.motivo ? `\nMotivo: ${data.motivo}\n` : ''
       }\nEntre em contato para verificar outras datas disponíveis.`;
@@ -48,8 +81,14 @@ export function montarMensagemWhatsApp(data = {}) {
  * Sem `WHATSAPP_BRIDGE_URL` configurada, lançamos o erro de configuração para que o
  * controller caia no fallback de e-mail (comportamento anterior mantido).
  *
+ * Só retorna `true` quando a bridge confirma a ENTREGA (campo `confirmado: true`, que
+ * significa status >= SERVER_ACK no WhatsApp). Um `200` sem confirmação lança erro para o
+ * controller cair no fallback de e-mail e para a flag `notificacao_whatsapp_enviada` não
+ * ficar `true` sem entrega real.
+ *
  * @param {string} whatsapp - Número do WhatsApp
  * @param {object} data - Dados da notificação
+ * @returns {Promise<true>}
  */
 export async function sendWhatsAppNotification(whatsapp, data) {
   try {
@@ -75,8 +114,22 @@ export async function sendWhatsAppNotification(whatsapp, data) {
       }),
     });
 
+    // O corpo traz o contrato da bridge: { ok, confirmado, status, statusNome, ... }
+    let corpo = null;
+    try {
+      corpo = await response.json();
+    } catch {
+      corpo = null; // corpo não-JSON: tratado abaixo como não confirmado
+    }
+
     if (!response.ok) {
-      throw new Error(`WhatsApp Bridge retornou status ${response.status}`);
+      const detalhe = corpo?.error ? `: ${corpo.error}` : '';
+      throw new Error(`WhatsApp Bridge retornou status ${response.status}${detalhe}`);
+    }
+
+    if (corpo?.confirmado !== true) {
+      const status = corpo?.statusNome || corpo?.status || 'desconhecido';
+      throw new Error(`WhatsApp não confirmou a entrega (status: ${status})`);
     }
 
     return true;
@@ -101,17 +154,19 @@ export async function sendEmailFallback(destinatario, data) {
         assunto = 'Solicitação de Agendamento Recebida';
         corpo = `
           <h2>Solicitação Recebida com Sucesso</h2>
-          <p>Olá! Recebemos sua solicitação de agendamento.</p>
-          <p><strong>Local:</strong> ${esc(data.nome_local)}</p>
-          <p><strong>Datas:</strong> ${esc(data.datas.join(', '))}</p>
-          <p>Em breve entraremos em contato para confirmar os detalhes.</p>
+          <p>Olá! Recebemos seu pedido de agendamento.</p>
+          <p><strong>Local:</strong> ${esc(data.nome_local || 'Local a confirmar')}</p>
+          <p><strong>Datas:</strong> ${esc(formatarDatas(data))}</p>
+          <p>Seu pedido está em análise e a confirmação chegará pelo WhatsApp.</p>
+          <p>Obrigado pelo contato!</p>
         `;
         break;
       case 'confirmacao_agendamento':
         assunto = 'Agendamento Confirmado';
         corpo = `
           <h2>Agendamento Confirmado!</h2>
-          <p>Seu agendamento foi confirmado para a data: <strong>${esc(data.data)}</strong></p>
+          <p>Seu agendamento está confirmado para: <strong>${esc(formatarDatas(data))}</strong></p>
+          <p>Qualquer ajuste, é só responder a conversa no WhatsApp.</p>
           <p>Nos vemos em breve!</p>
         `;
         break;
