@@ -197,19 +197,65 @@ export function gerarLinkWhatsAppAdmin(data = {}) {
 const montarBlocoLinkWhatsAppEmail = (data) => {
   const link = gerarLinkWhatsAppAdmin(data);
   if (!link) return '';
+  // Link discreto de propósito: botões coloridos + link para wa.me em remetente novo
+  // são um dos padrões que os filtros de spam do Gmail mais penalizam.
   return `
     <p style="margin-top: 20px;">
-      <a
-        href="${esc(link)}"
-        target="_blank"
-        rel="noopener noreferrer"
-        style="display:inline-block;padding:12px 20px;background-color:#25D366;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:bold;"
-      >
-        Falar no WhatsApp
-      </a>
+      Para falar com a gente no WhatsApp, acesse:
+      <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>
     </p>
   `;
 };
+
+/**
+ * Monta a versão em texto puro do e-mail.
+ *
+ * E-mails somente-HTML têm nota de spam maior (principalmente quando o remetente é uma
+ * conta nova). Enviar as duas versões (multipart/alternative) melhora a entrega.
+ *
+ * @param {object} data - Dados da notificação
+ * @returns {string}
+ */
+export function montarTextoEmail(data = {}) {
+  const datas = formatarDatas(data);
+  const local = data.nome_local || 'Local a confirmar';
+  const link = gerarLinkWhatsAppAdmin(data);
+  const rodape = link
+    ? `\n\nPara falar com a gente pelo WhatsApp: ${link}`
+    : '';
+
+  switch (data.tipo) {
+    case 'confirmacao_recebimento':
+      return (
+        `Solicitação recebida com sucesso\n\n` +
+        `Olá! Recebemos seu pedido de agendamento.\n` +
+        `Local: ${local}\n` +
+        `Datas: ${datas}\n\n` +
+        `Seu pedido está em análise e avisaremos por e-mail assim que for confirmado.` +
+        rodape +
+        `\n\nObrigado pelo contato!\nHub do Artista`
+      );
+    case 'confirmacao_agendamento':
+      return (
+        `Agendamento confirmado!\n\n` +
+        `Seu agendamento está confirmado para: ${datas}\n\n` +
+        `Qualquer ajuste, responda este e-mail.` +
+        rodape +
+        `\n\nNos vemos em breve!\nHub do Artista`
+      );
+    case 'recusa_agendamento':
+      return (
+        `Agendamento não confirmado\n\n` +
+        `Infelizmente não foi possível confirmar seu agendamento para: ${datas}\n` +
+        (data.motivo ? `Motivo: ${data.motivo}\n` : '') +
+        `\nEntre em contato conosco para verificar outras datas disponíveis.` +
+        rodape +
+        `\n\nHub do Artista`
+      );
+    default:
+      return `Você recebeu uma notificação do Hub do Artista.${rodape}`;
+  }
+}
 
 /**
  * Enviar notificação via e-mail (com link direto para o WhatsApp do administrador, se configurado).
@@ -275,8 +321,17 @@ export async function sendEmailFallback(destinatario, data) {
     await transporter.sendMail({
       from: `"Hub do Artista" <${process.env.SMTP_USER}>`,
       to: emailDestinatario,
+      replyTo: `"Hub do Artista" <${process.env.SMTP_USER}>`,
       subject: assunto,
+      // Versão texto + HTML (multipart/alternative): remetentes novos têm muito mais
+      // chance de cair em Spam quando o e-mail é somente-HTML.
+      text: montarTextoEmail(data),
       html: corpo,
+      headers: {
+        // Identifica a mensagem como transacional (não marketing) para os filtros de spam.
+        'Auto-Submitted': 'auto-generated',
+        'X-Auto-Response-Suppress': 'All',
+      },
     });
 
     return true;

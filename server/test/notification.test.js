@@ -3,6 +3,7 @@ import {
   montarMensagemWhatsApp,
   enfileirarNotificacaoWhatsApp,
   normalizarNumeroWhatsApp,
+  montarTextoEmail,
   gerarLinkWhatsAppAdmin,
 } from '../src/services/notificationService.js';
 import { processarItemFila } from '../src/services/whatsappQueueWorker.js';
@@ -212,5 +213,47 @@ describe('Link WhatsApp (wa.me) nos e-mails', () => {
     });
     expect(link).toContain('https://wa.me/5511999998888?text=');
     expect(decodeURIComponent(link)).toContain('2026-12-10');
+  });
+});
+
+describe('Texto puro do e-mail (melhora entrega)', () => {
+  const adminOriginal = process.env.ADMIN_WHATSAPP;
+
+  afterEach(() => {
+    if (adminOriginal === undefined) {
+      delete process.env.ADMIN_WHATSAPP;
+    } else {
+      process.env.ADMIN_WHATSAPP = adminOriginal;
+    }
+  });
+
+  test('confirmacao_recebimento gera texto com datas e sem HTML', () => {
+    const texto = montarTextoEmail({
+      tipo: 'confirmacao_recebimento',
+      nome_local: 'Bar do Zé',
+      datas: ['2026-12-10'],
+    });
+
+    expect(texto).toContain('Bar do Zé');
+    expect(texto).toContain('2026-12-10');
+    expect(texto).not.toContain('<');
+    expect(texto).not.toContain('undefined');
+  });
+
+  test('inclui o link do WhatsApp no texto quando ADMIN_WHATSAPP existe', () => {
+    process.env.ADMIN_WHATSAPP = '5561999999999';
+    const texto = montarTextoEmail({ tipo: 'confirmacao_agendamento', datas: ['2026-12-10'] });
+
+    expect(texto).toContain('https://wa.me/5561999999999');
+  });
+
+  test('recusa_agendamento inclui motivo quando informado', () => {
+    const texto = montarTextoEmail({
+      tipo: 'recusa_agendamento',
+      datas: ['2026-12-10'],
+      motivo: 'Data já ocupada',
+    });
+
+    expect(texto).toContain('Data já ocupada');
   });
 });
