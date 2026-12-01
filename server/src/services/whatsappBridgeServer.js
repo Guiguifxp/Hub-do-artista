@@ -69,17 +69,24 @@ function exigirSegredo(req, res, next) {
   return next();
 }
 
-/** Token vindo de `?token=` (usado pela página do QR, que não envia headers). */
+/** Token vindo de `?token=` (usado pela página do QR, que não envia headers).
+ *  Usa um token só de leitura de QR (`WHATSAPP_QR_PAGE_TOKEN`), separado do segredo
+ *  da API, para que o link da página não dê poder de enviar mensagens. */
 function tokenNaQueryConfere(req) {
-  const segredo = lerSegredo();
-  if (!segredo) return false;
+  const esperadoStr = String(process.env.WHATSAPP_QR_PAGE_TOKEN || '').trim();
+  if (!esperadoStr) return false;
 
   const recebido = String(req.query?.token || '');
-  const esperado = Buffer.from(segredo);
+  const esperado = Buffer.from(esperadoStr);
   const atual = Buffer.from(recebido);
 
   if (esperado.length !== atual.length) return false;
   return crypto.timingSafeEqual(esperado, atual);
+}
+
+/** Autoriza /qr.png por header Bearer (API) ou pelo token da página. */
+function autorizadoQr(req) {
+  return autorizado(req) || tokenNaQueryConfere(req);
 }
 
 /**
@@ -127,7 +134,7 @@ export function criarAppBridge() {
 
   // QR atual como PNG (sem cache): a página abaixo recarrega esta imagem a cada 3s
   app.get('/qr.png', async (req, res) => {
-    if (!autorizado(req) && !tokenNaQueryConfere(req)) {
+    if (!autorizadoQr(req)) {
       return res.status(401).json({ ok: false, error: 'Não autorizado' });
     }
 

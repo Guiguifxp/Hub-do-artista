@@ -11,6 +11,7 @@ services:
       NODE_ENV: production
       WHATSAPP_BRIDGE_PORT: "3001"
       WHATSAPP_BRIDGE_SECRET: ${WHATSAPP_BRIDGE_SECRET:?Defina WHATSAPP_BRIDGE_SECRET no arquivo .env}
+      WHATSAPP_QR_PAGE_TOKEN: ${WHATSAPP_QR_PAGE_TOKEN:-}
       BAILEYS_AUTH_DIR: /data/auth
     ports:
       - "${WHATSAPP_BIND_IP:-127.0.0.1}:3001:3001"
