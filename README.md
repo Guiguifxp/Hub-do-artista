@@ -79,3 +79,28 @@ o token da bridge deve permanecer apenas no backend, nunca em variável `VITE_*`
 
 Esta preparação não cria túnel, não abre portas, não configura o Supabase nem inicia
 o pareamento do WhatsApp.
+
+## Container persistente da bridge no Umbrel/Dockge
+
+Os arquivos `Dockerfile.whatsapp` e `compose.whatsapp.yaml` empacotam somente a
+bridge. A sessão Baileys fica em um volume Docker nomeado, e o container reinicia
+automaticamente. A porta está vinculada por padrão a `127.0.0.1`, não à rede toda.
+
+Crie uma pasta de stack chamada `hub-do-artista-baileys`, coloque nela o clone desta
+branch e os arquivos acima, e crie nessa mesma pasta um `.env` local (não versionado):
+
+```dotenv
+WHATSAPP_BRIDGE_SECRET=<segredo-aleatorio-longo>
+WHATSAPP_BIND_IP=127.0.0.1
+```
+
+No Dockge, carregue `compose.whatsapp.yaml` como arquivo Compose da stack, faça build
+e inicie. Consulte os logs para o QR na primeira conexão. Não use a mesma sessão
+Baileys em dois containers ao mesmo tempo.
+
+**Não configure Vercel nem Cloudflare Tunnel apontando para `/send` ainda.** A bridge
+usa um Bearer secret, mas publicar `/send` sem uma camada de acesso apropriada deixa
+qualquer pessoa que obtenha o token capaz de enviar mensagens pelo WhatsApp conectado.
+Antes da integração remota, precisamos definir a autenticação do endpoint Vercel e
+Cloudflare Access/service token (ou mecanismo equivalente), limitar origens e rotas,
+e guardar todos os segredos apenas no backend.
