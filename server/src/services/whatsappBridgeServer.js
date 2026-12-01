@@ -186,11 +186,11 @@ export function criarAppBridge() {
  const token = ${JSON.stringify(token)};
  async function atualizar(){
    try{
-     const r = await fetch('/qr-page-check?token=' + token, {cache:'no-store'});
+     const r = await fetch('qr-page-check?token=' + token, {cache:'no-store'});
      const j = await r.json();
      if (j.connected){ status.textContent = 'WhatsApp conectado ✓'; status.className='ok'; return; }
    }catch(e){}
-   img.src = '/qr.png?token=' + token + '&t=' + Date.now();
+   img.src = 'qr.png?token=' + token + '&t=' + Date.now();
    status.textContent = 'QR atualizado às ' + new Date().toLocaleTimeString();
  }
  atualizar(); setInterval(atualizar, 3000);
