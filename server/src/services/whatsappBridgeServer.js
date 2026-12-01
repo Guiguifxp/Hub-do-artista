@@ -31,6 +31,7 @@ import qrcode from 'qrcode-terminal';
 import {
   iniciarConexao,
   enviarMensagemConfirmada,
+  solicitarCodigoPareamento,
   estaConectado,
   obterQrPendente,
   obterDirAuth,
@@ -108,6 +109,35 @@ export function criarAppBridge() {
     });
 
     return res.status(200).json({ pending: true, connected: false, qr, terminal });
+  });
+
+  // Pareamento por código (alternativa ao QR, que expira em ~20s)
+  // POST /pair { phone } → { ok, code, hint }  (Bearer)
+  app.post('/pair', exigirSegredo, async (req, res) => {
+    const { phone } = req.body || {};
+
+    if (!phone) {
+      return res.status(400).json({ ok: false, error: 'Campo "phone" é obrigatório (DDD + número)' });
+    }
+
+    if (estaConectado()) {
+      return res.status(409).json({ ok: false, error: 'WhatsApp já está conectado — não é necessário parear' });
+    }
+
+    try {
+      const code = await solicitarCodigoPareamento(phone);
+
+      return res.status(200).json({
+        ok: true,
+        code,
+        hint:
+          'No celular: WhatsApp → Configurações → Aparelhos conectados → ' +
+          'Conectar um aparelho → Conectar com número de telefone. Digite o código exibido.',
+      });
+    } catch (erro) {
+      console.error('[bridge] Erro ao gerar código de pareamento:', erro?.message || erro);
+      return res.status(500).json({ ok: false, error: erro?.message || 'Falha ao gerar o código' });
+    }
   });
 
   // Envio de mensagem (chamado pelo notificationService do back-end)

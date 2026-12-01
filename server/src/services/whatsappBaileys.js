@@ -133,6 +133,59 @@ export function obterDirAuth() {
   return dirAuth();
 }
 
+/**
+ * Solicita um código de pareamento (8 dígitos) em vez do QR Code.
+ *
+ * Por que existe: o QR do Baileys expira em ~20s e é substituído a cada tentativa,
+ * o que inviabiliza parear um celular remoto (o código lido no print já está velho).
+ * O código de pareamento não expira nesse ritmo e é digitado manualmente no celular.
+ *
+ * Uso: WhatsApp → Aparelhos conectados → Conectar com número de telefone.
+ *
+ * @param {string|number} numero - número que fará o pareamento (DDD + número, com ou sem 55)
+ * @param {{ timeoutMs?: number }} [opcoes]
+ * @returns {Promise<string>} código de 8 caracteres (ex.: "ABCD-EFGH")
+ */
+export async function solicitarCodigoPareamento(numero, { timeoutMs = 60_000 } = {}) {
+  const jid = jidDoWhatsapp(numero);
+  const somenteDigitos = jid.split('@')[0];
+
+  if (!sock) {
+    iniciarConexao().catch((erro) => {
+      console.error('[whatsapp] Falha ao iniciar a conexão:', erro?.message || erro);
+    });
+  }
+
+  const socket = await aguardarSocketPronto(timeoutMs);
+
+  const codigo = await socket.requestPairingCode(somenteDigitos);
+  console.log(`[whatsapp] Código de pareamento para ${somenteDigitos}: ${codigo}`);
+  return codigo;
+}
+
+/**
+ * Espera existir um socket utilizável (criado e ainda não autenticado) para pedir o código.
+ * @param {number} timeoutMs
+ * @returns {Promise<object>} socket Baileys
+ */
+function aguardarSocketPronto(timeoutMs) {
+  const inicio = Date.now();
+
+  return new Promise((resolve, reject) => {
+    const tentar = () => {
+      if (sock) return resolve(sock);
+
+      if (Date.now() - inicio > timeoutMs) {
+        return reject(new Error('Tempo esgotado aguardando o socket do WhatsApp para gerar o código'));
+      }
+
+      setTimeout(tentar, 250);
+    };
+
+    tentar();
+  });
+}
+
 function liberarAguardando() {
   for (const resolver of aguardandoConexao) resolver();
   aguardandoConexao.clear();
@@ -579,6 +632,7 @@ export default {
   aguardarConexao,
   enviarMensagem,
   enviarMensagemConfirmada,
+  solicitarCodigoPareamento,
   verificarNumeroNoWhatsapp,
   resolverJidConfirmado,
   normalizarWhatsapp,
