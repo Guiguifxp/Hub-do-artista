@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
+    "whatsapp:worker": "node src/whatsapp-worker.js",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
     "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch --runInBand",
     "test:coverage": "NODE_OPTIONS=--experimental-vm-modules jest --coverage --runInBand"

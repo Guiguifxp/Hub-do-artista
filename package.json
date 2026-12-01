@@ -5,7 +5,8 @@
   "scripts": {
     "keep-supabase-awake": "node scripts/keep-supabase-awake.mjs",
     "whatsapp:test": "node scripts/whatsapp-enviar-teste.mjs",
-    "whatsapp:bridge": "node server/src/whatsapp-bridge.js"
+    "whatsapp:bridge": "node server/src/whatsapp-bridge.js",
+    "whatsapp:worker": "node server/src/whatsapp-worker.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.2",

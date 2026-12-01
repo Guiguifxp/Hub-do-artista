@@ -1,5 +1,5 @@
 import { supabase } from '../config/supabase.js';
-import { sendWhatsAppNotification, sendEmailFallback } from '../services/notificationService.js';
+import { notificarCliente } from '../services/notificationService.js';
 
 /**
  * Criar nova solicitação de agendamento
@@ -88,39 +88,20 @@ export async function criarAgendamento(req, res) {
       throw insertError;
     }
 
-    // Tentar enviar notificação via WhatsApp
-    let whatsappEnviado = false;
-    let emailEnviado = false;
-
-    try {
-      await sendWhatsAppNotification(whatsapp_cliente, {
+    // Notificar cliente (bridge HTTP direta se configurada, ou fila no Supabase para o worker externo)
+    const { whatsappEnviado, emailEnviado } = await notificarCliente({
+      solicitacaoId: novaSolicitacao[0].id,
+      whatsapp: whatsapp_cliente,
+      email: email_cliente,
+      dados: {
         tipo: 'confirmacao_recebimento',
         nome_local,
         datas,
-      });
-      whatsappEnviado = true;
-    } catch (whatsappError) {
-      console.error('Erro ao enviar WhatsApp, tentando fallback por e-mail:', whatsappError);
-      
-      // Fallback: enviar e-mail
-      if (email_cliente) {
-        try {
-          await sendEmailFallback(email_cliente, {
-            tipo: 'confirmacao_recebimento',
-            nome_local,
-            datas,
-          });
-          emailEnviado = true;
-        } catch (emailError) {
-          console.error('Erro no fallback de e-mail:', emailError);
-          // Não bloqueia o agendamento se a notificação falhar
-        }
-      }
-    }
+      },
+    });
 
-    // Atualizar flags de notificação.
-    // INVARIANTE: `whatsappEnviado` só vira true quando `sendWhatsAppNotification` resolve —
-    // e ela agora só resolve com ENTREGA CONFIRMADA (SERVER_ACK/DELIVERY_ACK vindo da bridge).
+    // Atualizar flags de notificação quando houver confirmação síncrona (bridge ou e-mail).
+    // No modo fila, o worker externo marca `notificacao_whatsapp_enviada = true` após o ACK real.
     if (whatsappEnviado || emailEnviado) {
       await supabase
         .from('solicitacoes_agendamento')
@@ -284,40 +265,26 @@ export async function atualizarStatusAgendamento(req, res) {
         console.error('Erro ao bloquear datas:', bloqueioError);
       }
 
-      // Notificar cliente
-      try {
-        await sendWhatsAppNotification(agendamento.whatsapp_cliente, {
+      // Notificar cliente (bridge direta, fila no Supabase ou fallback para e-mail)
+      const { whatsappEnviado, emailEnviado } = await notificarCliente({
+        solicitacaoId: Number(id),
+        whatsapp: agendamento.whatsapp_cliente,
+        email: agendamento.email_cliente,
+        dados: {
           tipo: 'confirmacao_agendamento',
           nome_cliente: agendamento.nome_cliente,
           datas,
-        });
-        
-        // Atualizar flag de notificação
+        },
+      });
+
+      if (whatsappEnviado || emailEnviado) {
         await supabase
           .from('solicitacoes_agendamento')
-          .update({ notificacao_whatsapp_enviada: true })
+          .update({
+            ...(whatsappEnviado ? { notificacao_whatsapp_enviada: true } : {}),
+            ...(emailEnviado ? { notificacao_email_enviada: true } : {}),
+          })
           .eq('id', id);
-      } catch (whatsappError) {
-        console.error('Erro ao enviar notificação de confirmação:', whatsappError);
-        
-        // Fallback para e-mail
-        if (agendamento.email_cliente) {
-          try {
-            await sendEmailFallback(agendamento.email_cliente, {
-              tipo: 'confirmacao_agendamento',
-              nome_cliente: agendamento.nome_cliente,
-              datas,
-            });
-            
-            // Atualizar flag de notificação
-            await supabase
-              .from('solicitacoes_agendamento')
-              .update({ notificacao_email_enviada: true })
-              .eq('id', id);
-          } catch (emailError) {
-            console.error('Erro no fallback de e-mail:', emailError);
-          }
-        }
       }
     }
 

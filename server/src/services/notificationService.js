@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import validator from 'validator';
+import { supabase } from '../config/supabase.js';
 
 // Escapa texto fornecido pelo usuário antes de interpolar em HTML (evita XSS no e-mail)
 const esc = (value) => validator.escape(String(value ?? ''));
@@ -208,4 +209,87 @@ export async function sendEmailFallback(destinatario, data) {
     console.error('Erro ao enviar e-mail:', error);
     throw error;
   }
+}
+
+/**
+ * Enfileira uma notificação de WhatsApp na tabela `fila_notificacoes` do Supabase
+ * para ser entregue pelo worker externo (Baileys).
+ *
+ * @param {{ solicitacaoId?: number, tipo: string, whatsapp: string, email?: string|null, payload?: object }} item
+ * @param {object} [supabaseClient]
+ * @returns {Promise<{ enfileirado: true, id: number|undefined }>}
+ */
+export async function enfileirarNotificacaoWhatsApp(
+  { solicitacaoId = null, tipo, whatsapp, email = null, payload = {} },
+  supabaseClient = supabase
+) {
+  if (!whatsapp) {
+    throw new Error('Número de WhatsApp não informado para enfileiramento');
+  }
+
+  const { data, error } = await supabaseClient
+    .from('fila_notificacoes')
+    .insert({
+      solicitacao_id: solicitacaoId,
+      tipo,
+      whatsapp,
+      email: email || null,
+      payload,
+      status: 'PENDENTE',
+    })
+    .select('id')
+    .single();
+
+  if (error) {
+    throw new Error(`Erro ao enfileirar notificação WhatsApp: ${error.message}`);
+  }
+
+  return { enfileirado: true, id: data?.id };
+}
+
+/**
+ * Orquestra o envio de notificação ao cliente:
+ * - Se `WHATSAPP_BRIDGE_URL` estiver configurada, envia direto para a bridge HTTP.
+ * - Caso contrário (produção serverless na Vercel), grava na `fila_notificacoes` do Supabase
+ *   para o worker externo processar.
+ * - Se o envio direto ou o enfileiramento falhar, aciona o fallback por e-mail.
+ *
+ * @param {{ solicitacaoId?: number, whatsapp: string, email?: string|null, dados: object }} params
+ * @returns {Promise<{ whatsappEnviado: boolean, emailEnviado: boolean, enfileirado: boolean }>}
+ */
+export async function notificarCliente({ solicitacaoId = null, whatsapp, email = null, dados }) {
+  const bridgeUrl = (process.env.WHATSAPP_BRIDGE_URL || '').trim();
+
+  if (bridgeUrl) {
+    try {
+      await sendWhatsAppNotification(whatsapp, dados);
+      return { whatsappEnviado: true, emailEnviado: false, enfileirado: false };
+    } catch (whatsappError) {
+      console.error('Erro ao enviar WhatsApp via bridge, tentando fallback por e-mail:', whatsappError);
+    }
+  } else {
+    try {
+      await enfileirarNotificacaoWhatsApp({
+        solicitacaoId,
+        tipo: dados.tipo,
+        whatsapp,
+        email,
+        payload: dados,
+      });
+      return { whatsappEnviado: false, emailEnviado: false, enfileirado: true };
+    } catch (filaError) {
+      console.error('Erro ao enfileirar WhatsApp, tentando fallback por e-mail:', filaError);
+    }
+  }
+
+  if (email) {
+    try {
+      await sendEmailFallback(email, dados);
+      return { whatsappEnviado: false, emailEnviado: true, enfileirado: false };
+    } catch (emailError) {
+      console.error('Erro no fallback de e-mail:', emailError);
+    }
+  }
+
+  return { whatsappEnviado: false, emailEnviado: false, enfileirado: false };
 }

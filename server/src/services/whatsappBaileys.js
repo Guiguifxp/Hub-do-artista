@@ -23,6 +23,7 @@ import {
 } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-terminal';
 import { fileURLToPath } from 'node:url';
+import { useSupabaseAuthState } from './whatsappAuthSupabase.js';
 
 /** server/.baileys_auth (independente do cwd) */
 const DIR_AUTH_PADRAO = fileURLToPath(new URL('../../.baileys_auth', import.meta.url));
@@ -156,7 +157,19 @@ export function iniciarConexao({ onQr, onConectado } = {}) {
   if (iniciando) return iniciando;
 
   iniciando = (async () => {
-    const { state, saveCreds } = await useMultiFileAuthState(dirAuth());
+    const usarSupabase =
+      process.env.BAILEYS_AUTH_STORAGE === 'supabase' ||
+      (process.env.BAILEYS_AUTH_STORAGE !== 'file' &&
+        !process.env.BAILEYS_AUTH_DIR &&
+        Boolean(process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY)));
+
+    const { state, saveCreds } = usarSupabase
+      ? await useSupabaseAuthState()
+      : await useMultiFileAuthState(dirAuth());
+
+    console.log(
+      `[whatsapp] Persistência de sessão: ${usarSupabase ? 'Supabase (whatsapp_sessao)' : `arquivo local (${dirAuth()})`}`
+    );
 
     // Buscar a versão do WhatsApp Web é opcional: se a rede falhar, o Baileys usa a default
     let version = undefined;

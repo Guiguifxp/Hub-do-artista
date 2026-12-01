@@ -1,4 +1,9 @@
-import { montarMensagemWhatsApp } from '../src/services/notificationService.js';
+import { jest } from '@jest/globals';
+import {
+  montarMensagemWhatsApp,
+  enfileirarNotificacaoWhatsApp,
+} from '../src/services/notificationService.js';
+import { processarItemFila } from '../src/services/whatsappQueueWorker.js';
 
 /**
  * Testes de unidade das mensagens de notificação.
@@ -50,5 +55,129 @@ describe('Mensagens de notificação (WhatsApp)', () => {
 
   test('tipo desconhecido cai na mensagem padrão', () => {
     expect(montarMensagemWhatsApp({ tipo: 'outro' })).toBe('Notificação do Hub do Artista');
+  });
+});
+
+describe('Fila de notificações WhatsApp (Supabase + Worker)', () => {
+  const criarDbMock = ({ claimRow = { id: 10, solicitacao_id: 42, tipo: 'confirmacao_recebimento', whatsapp: '5511999999999', email: 'cliente@teste.com', payload: { nome_local: 'Bar', datas: ['2026-12-10'] }, tentativas: 0 } } = {}) => {
+    const updates = [];
+    const from = jest.fn((tabela) => {
+      if (tabela === 'fila_notificacoes') {
+        return {
+          insert: jest.fn(() => ({
+            select: jest.fn(() => ({
+              single: jest.fn(async () => ({ data: { id: 10 }, error: null })),
+            })),
+          })),
+          update: jest.fn((dados) => {
+            updates.push({ tabela, dados });
+            return {
+              eq: jest.fn(() => ({
+                eq: jest.fn(() => ({
+                  select: jest.fn(() => ({
+                    maybeSingle: jest.fn(async () => ({ data: claimRow, error: null })),
+                  })),
+                })),
+              })),
+            };
+          }),
+        };
+      }
+      return {
+        update: jest.fn((dados) => {
+          updates.push({ tabela, dados });
+          return { eq: jest.fn(async () => ({ error: null })) };
+        }),
+      };
+    });
+    return { db: { from }, updates };
+  };
+
+  test('enfileirarNotificacaoWhatsApp insere item PENDENTE e retorna id', async () => {
+    const { db } = criarDbMock();
+    const res = await enfileirarNotificacaoWhatsApp(
+      {
+        solicitacaoId: 42,
+        tipo: 'confirmacao_recebimento',
+        whatsapp: '5511999999999',
+        email: 'a@b.com',
+        payload: { datas: ['2026-12-10'] },
+      },
+      db
+    );
+
+    expect(res).toEqual({ enfileirado: true, id: 10 });
+  });
+
+  test('enfileirarNotificacaoWhatsApp rejeita quando falta whatsapp', async () => {
+    const { db } = criarDbMock();
+    await expect(
+      enfileirarNotificacaoWhatsApp({ tipo: 'confirmacao_recebimento', whatsapp: '' }, db)
+    ).rejects.toThrow('WhatsApp');
+  });
+
+  test('processarItemFila aguarda quando Baileys ainda não conectou', async () => {
+    const { db } = criarDbMock();
+    const res = await processarItemFila(
+      { id: 10, tentativas: 0 },
+      { supabaseClient: db, estaConectado: () => false }
+    );
+    expect(res).toBe('aguardando_conexao');
+  });
+
+  test('processarItemFila ignora item já reservado por outro worker', async () => {
+    const { db } = criarDbMock({ claimRow: null });
+    const res = await processarItemFila(
+      { id: 10, tentativas: 0 },
+      { supabaseClient: db, estaConectado: () => true }
+    );
+    expect(res).toBe('ignorado');
+  });
+
+  test('processarItemFila envia, marca ENVIADO e atualiza solicitacoes_agendamento', async () => {
+    const { db, updates } = criarDbMock();
+    const enviarTexto = jest.fn(async () => ({ confirmado: true, statusNome: 'SERVER_ACK' }));
+
+    const res = await processarItemFila(
+      { id: 10, tentativas: 0 },
+      { supabaseClient: db, estaConectado: () => true, enviarTexto }
+    );
+
+    expect(res).toBe('enviado');
+    expect(enviarTexto).toHaveBeenCalledTimes(1);
+    expect(updates.some((u) => u.tabela === 'fila_notificacoes' && u.dados.status === 'ENVIADO')).toBe(true);
+    expect(
+      updates.some((u) => u.tabela === 'solicitacoes_agendamento' && u.dados.notificacao_whatsapp_enviada === true)
+    ).toBe(true);
+  });
+
+  test('processarItemFila marca FALHA e aciona fallback de e-mail ao esgotar tentativas', async () => {
+    const { db, updates } = criarDbMock({
+      claimRow: {
+        id: 10,
+        solicitacao_id: 42,
+        tipo: 'confirmacao_agendamento',
+        whatsapp: '5511999999999',
+        email: 'cliente@teste.com',
+        payload: { datas: ['2026-12-10'] },
+        tentativas: 2,
+      },
+    });
+    const enviarTexto = jest.fn(async () => {
+      throw new Error('Sem conexão');
+    });
+    const sendEmailFallback = jest.fn(async () => true);
+
+    const res = await processarItemFila(
+      { id: 10, tentativas: 2 },
+      { supabaseClient: db, estaConectado: () => true, enviarTexto, sendEmailFallback, maxTentativas: 3 }
+    );
+
+    expect(res).toBe('falha');
+    expect(sendEmailFallback).toHaveBeenCalledTimes(1);
+    expect(updates.some((u) => u.tabela === 'fila_notificacoes' && u.dados.status === 'FALHA')).toBe(true);
+    expect(
+      updates.some((u) => u.tabela === 'solicitacoes_agendamento' && u.dados.notificacao_email_enviada === true)
+    ).toBe(true);
   });
 });
