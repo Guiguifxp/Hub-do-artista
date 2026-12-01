@@ -104,3 +104,15 @@ qualquer pessoa que obtenha o token capaz de enviar mensagens pelo WhatsApp cone
 Antes da integração remota, precisamos definir a autenticação do endpoint Vercel e
 Cloudflare Access/service token (ou mecanismo equivalente), limitar origens e rotas,
 e guardar todos os segredos apenas no backend.
+
+## Trocar o número do WhatsApp (entrega para outro cliente)
+
+Na página "Conectar WhatsApp" (a mesma do QR ao vivo), há o botão
+**Desvincular WhatsApp**: ele faz logout da sessão atual (o aparelho sai da lista de
+"Aparelhos conectados" do número antigo), apaga as credenciais locais e gera um novo
+QR em alguns segundos — então basta parear o novo número, pelo QR ou por
+`POST /pair` (código numérico).
+
+Alternativa equivalente no celular: WhatsApp → Configurações → Aparelhos conectados →
+selecionar a bridge → Desconectar; a bridge gera novo QR sozinha ao perceber o logout.
+O mesmo endpoint está disponível por API: `POST /desvincular` com o Bearer secret.

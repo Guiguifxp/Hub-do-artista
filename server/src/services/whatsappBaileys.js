@@ -646,6 +646,52 @@ export async function desconectar() {
   iniciando = null;
 }
 
+/**
+ * Desvincula a sessão do WhatsApp (logout de verdade) para trocar de número.
+ *
+ * Diferença para `desconectar()` (parar o processo): aqui o aparelho é REMOVIDO da
+ * lista de "Aparelhos conectados" do WhatsApp (logout remoto) e as credenciais locais
+ * são apagadas, para que um NOVO QR seja gerado para o próximo número.
+ *
+ * Fluxo com socket ativo: `sock.logout()` revoga a sessão; o handler de
+ * `connection.update` recebe `loggedOut`, limpa o diretório de auth e reconecta
+ * (novo QR). Sem socket ativo (desconectado ou QR pendente), limpamos as credenciais
+ * e iniciamos uma nova conexão aqui mesmo. A bridge continua rodando em ambos os casos.
+ *
+ * @returns {Promise<{ logoutRemoto: boolean }>}
+ */
+export async function desvincular() {
+  encerrando = false; // a bridge continua de pé para gerar o novo QR
+  conectado = false;
+  ultimoQr = null;
+
+  if (sock) {
+    const socketAtual = sock;
+    sock = null;
+    iniciando = null;
+
+    try {
+      await socketAtual.logout();
+      console.log('[whatsapp] Sessão desvinculada no WhatsApp; novo QR será gerado.');
+      return { logoutRemoto: true };
+    } catch (erro) {
+      console.warn('[whatsapp] Logout remoto falhou, limpando sessão local:', erro?.message || erro);
+      try {
+        socketAtual.end(undefined);
+      } catch {}
+    }
+  }
+
+  // Sem socket ativo (ou logout remoto falhou): garante que nenhuma credencial antiga
+  // sobe um "login" fantasma e recomeça do zero.
+  await rm(dirAuth(), { recursive: true, force: true });
+  iniciarConexao().catch((erro) => {
+    console.error('[whatsapp] Falha ao iniciar nova conexão após desvincular:', erro?.message || erro);
+  });
+
+  return { logoutRemoto: false };
+}
+
 export default {
   iniciarConexao,
   aguardarConexao,
@@ -660,6 +706,7 @@ export default {
   obterQrPendente,
   obterDirAuth,
   desconectar,
+  desvincular,
   STATUS_MENSAGEM,
   nomeStatusMensagem,
 };

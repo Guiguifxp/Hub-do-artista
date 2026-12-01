@@ -9,6 +9,7 @@
  *   GET  /health  → 200 { status: 'ok', connected, qrPending }        (público)
  *   GET  /qr      → 200 { pending, qr, terminal }                     (Bearer)
  *   POST /send    → contrato abaixo                                    (Bearer)
+ *   POST /desvincular → 200 { ok, logoutRemoto }  desvincula a sessão (Bearer ou token da página)
  *
  * CONTRATO do POST /send (corpo { to, message }):
  *   - 200 `{ ok: true,  confirmado: true,  status, statusNome, to, jid, messageId }`
@@ -36,6 +37,7 @@ import {
   estaConectado,
   obterQrPendente,
   obterDirAuth,
+  desvincular,
 } from './whatsappBaileys.js';
 
 const PORTA_PADRAO = 3001;
@@ -174,16 +176,36 @@ export function criarAppBridge() {
  img{width:360px;max-width:90vw;background:#fff;padding:12px;border-radius:12px}
  p{color:#8696a0;line-height:1.45;font-size:15px}
  .ok{color:#25d366;font-weight:600}
+ button{margin-top:18px;background:#1f2c33;color:#e9edef;border:1px solid #2a3942;border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer}
+ button:disabled{opacity:.5;cursor:wait}
 </style></head><body><main>
 <h1>Conectar WhatsApp</h1>
 <p>WhatsApp → Configurações → Aparelhos conectados → Conectar um aparelho</p>
 <img id="qr" alt="QR do WhatsApp">
 <p id="status">Carregando QR…</p>
 <p>Esta imagem se atualiza sozinha. Se aparecer “Couldn’t link device”, volte a esta página e escaneie o QR atual.</p>
+<button id="desvincular" type="button">Desvincular WhatsApp</button>
+<p>Use ao trocar de número: remove a sessão atual e gera um novo QR.</p>
 <script>
  const img = document.getElementById('qr');
  const status = document.getElementById('status');
+ const botao = document.getElementById('desvincular');
  const token = ${JSON.stringify(token)};
+ botao.addEventListener('click', async () => {
+   if (!confirm('Desvincular o WhatsApp atual? A sessão deste número será removida e um novo QR será gerado para o próximo número.')) return;
+   botao.disabled = true;
+   status.textContent = 'Desvinculando…'; status.className = '';
+   try {
+     const r = await fetch('desvincular?token=' + token, { method: 'POST', cache: 'no-store' });
+     const j = await r.json();
+     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+     status.textContent = 'Sessão desvinculada. Gerando novo QR…';
+   } catch (e) {
+     status.textContent = 'Falha ao desvincular: ' + e.message;
+   } finally {
+     botao.disabled = false;
+   }
+ });
  async function atualizar(){
    try{
      const r = await fetch('qr-page-check?token=' + token, {cache:'no-store'});
@@ -233,6 +255,26 @@ export function criarAppBridge() {
     } catch (erro) {
       console.error('[bridge] Erro ao gerar código de pareamento:', erro?.message || erro);
       return res.status(500).json({ ok: false, error: erro?.message || 'Falha ao gerar o código' });
+    }
+  });
+
+  // Desvincular a sessão atual (troca de número): logout remoto + limpeza + novo QR.
+  // Aceita Bearer (API) ou o token da página do QR (mesmo nível da página que o usa).
+  app.post('/desvincular', async (req, res) => {
+    if (!autorizadoQr(req)) {
+      return res.status(401).json({ ok: false, error: 'Não autorizado' });
+    }
+
+    try {
+      const resultado = await desvincular();
+      return res.status(200).json({
+        ok: true,
+        ...resultado,
+        hint: 'Sessão desvinculada. Um novo QR será gerado em alguns segundos; a página atualiza sozinha.',
+      });
+    } catch (erro) {
+      console.error('[bridge] Erro ao desvincular a sessão:', erro?.message || erro);
+      return res.status(500).json({ ok: false, error: erro?.message || 'Falha ao desvincular' });
     }
   });
 
