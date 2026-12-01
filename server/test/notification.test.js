@@ -257,3 +257,13 @@ describe('Texto puro do e-mail (melhora entrega)', () => {
     expect(texto).toContain('Data já ocupada');
   });
 });
+
+describe('Rodapé de origem do e-mail (anti-spam)', () => {
+  test('todo e-mail inclui a explicação de por que foi recebido', () => {
+    for (const tipo of ['confirmacao_recebimento', 'confirmacao_agendamento', 'recusa_agendamento']) {
+      expect(montarTextoEmail({ tipo, datas: ['2026-12-05'] })).toContain(
+        'porque fez uma solicitação de agendamento'
+      );
+    }
+  });
+});

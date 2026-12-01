@@ -5,6 +5,12 @@ import { supabase } from '../config/supabase.js';
 // Escapa texto fornecido pelo usuário antes de interpolar em HTML (evita XSS no e-mail)
 const esc = (value) => validator.escape(String(value ?? ''));
 
+// Explica por que a pessoa recebeu a mensagem. Filtros de spam penalizam e-mails que
+// chegam sem contexto de origem (aparência de remessa em massa).
+export const RODAPE_ORIGEM =
+  'Você recebeu este e-mail porque fez uma solicitação de agendamento no site do Hub do Artista. ' +
+  'Se não foi você, ignore esta mensagem.';
+
 /**
  * Configuração do transporte de e-mail
  */
@@ -217,6 +223,10 @@ const montarBlocoLinkWhatsAppEmail = (data) => {
  * @returns {string}
  */
 export function montarTextoEmail(data = {}) {
+  return `${montarTextoEmailCorpo(data)}\n\n${RODAPE_ORIGEM}`;
+}
+
+function montarTextoEmailCorpo(data = {}) {
   const datas = formatarDatas(data);
   const local = data.nome_local || 'Local a confirmar';
   const link = gerarLinkWhatsAppAdmin(data);
@@ -326,7 +336,9 @@ export async function sendEmailFallback(destinatario, data) {
       // Versão texto + HTML (multipart/alternative): remetentes novos têm muito mais
       // chance de cair em Spam quando o e-mail é somente-HTML.
       text: montarTextoEmail(data),
-      html: corpo,
+      html: `${corpo}
+        <hr style="border:none;border-top:1px solid #e5e5e5;margin:24px 0;" />
+        <p style="font-size:12px;color:#666;">${esc(RODAPE_ORIGEM)}</p>`,
       headers: {
         // Identifica a mensagem como transacional (não marketing) para os filtros de spam.
         'Auto-Submitted': 'auto-generated',
