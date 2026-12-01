@@ -22,6 +22,7 @@ import {
   Browsers,
 } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-terminal';
+import { rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 /** server/.baileys_auth (independente do cwd) */
@@ -269,10 +270,24 @@ export function iniciarConexao({ onQr, onConectado } = {}) {
 
         if (codigo === DisconnectReason.loggedOut) {
           console.error(
-            '[whatsapp] Sessão encerrada (logout no celular). Apague a pasta ' +
-              `${dirAuth()} e escaneie o QR Code novamente.`
+            '[whatsapp] Sessão encerrada (logout ou credenciais inválidas). ' +
+              `Apagando ${dirAuth()} e gerando novo QR Code...`
           );
-          return; // não reconecta: exige novo pareamento
+
+          // Credenciais parciais (pareamento interrompido) deixam o socket em loop de
+          // "Connection Failure" e escondem o QR. Limpar é o único caminho de volta.
+          rm(dirAuth(), { recursive: true, force: true })
+            .catch((erro) => console.error('[whatsapp] Falha ao limpar a sessão:', erro?.message || erro))
+            .finally(() => {
+              if (encerrando) return;
+              setTimeout(() => {
+                iniciarConexao({ onQr, onConectado }).catch((erro) => {
+                  console.error('[whatsapp] Falha ao reconectar:', erro?.message || erro);
+                });
+              }, 3_000);
+            });
+
+          return; // não reconecta com as mesmas credenciais
         }
 
         console.warn(`[whatsapp] Conexão fechada (${codigo ?? 'sem código'} - ${motivo}). ` +
