@@ -226,6 +226,9 @@ export function iniciarConexao({ onQr, onConectado } = {}) {
       markOnlineOnConnect: false, // não marca o usuário como "online" a cada envio
       syncFullHistory: false,
       connectTimeoutMs: 60_000,
+      // Sem isso o Baileys encerra a conexão após 3 QR (~60s) e invalida o código
+      // de pareamento no meio da digitação.
+      qrTimeout: 180_000,
     });
 
     sock = socket;
