@@ -28,6 +28,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import qrcode from 'qrcode-terminal';
+import QRCode from 'qrcode';
 import {
   iniciarConexao,
   enviarMensagemConfirmada,
@@ -66,6 +67,19 @@ function exigirSegredo(req, res, next) {
     return res.status(401).json({ ok: false, error: 'Não autorizado' });
   }
   return next();
+}
+
+/** Token vindo de `?token=` (usado pela página do QR, que não envia headers). */
+function tokenNaQueryConfere(req) {
+  const segredo = lerSegredo();
+  if (!segredo) return false;
+
+  const recebido = String(req.query?.token || '');
+  const esperado = Buffer.from(segredo);
+  const atual = Buffer.from(recebido);
+
+  if (esperado.length !== atual.length) return false;
+  return crypto.timingSafeEqual(esperado, atual);
 }
 
 /**
@@ -109,6 +123,81 @@ export function criarAppBridge() {
     });
 
     return res.status(200).json({ pending: true, connected: false, qr, terminal });
+  });
+
+  // QR atual como PNG (sem cache): a página abaixo recarrega esta imagem a cada 3s
+  app.get('/qr.png', async (req, res) => {
+    if (!autorizado(req) && !tokenNaQueryConfere(req)) {
+      return res.status(401).json({ ok: false, error: 'Não autorizado' });
+    }
+
+    if (estaConectado()) {
+      return res.status(409).json({ ok: false, error: 'WhatsApp já conectado' });
+    }
+
+    const qr = obterQrPendente();
+    if (!qr) {
+      return res.status(404).json({ ok: false, error: 'Nenhum QR pendente' });
+    }
+
+    try {
+      const png = await QRCode.toBuffer(qr, { type: 'png', width: 420, margin: 2 });
+      res.set('Cache-Control', 'no-store, max-age=0');
+      res.type('png').send(png);
+    } catch (erro) {
+      console.error('[bridge] Falha ao renderizar o QR:', erro?.message || erro);
+      res.status(500).json({ ok: false, error: 'Falha ao renderizar o QR' });
+    }
+  });
+
+  // Página que mostra o QR sempre atualizado (o QR do Baileys muda sozinho)
+  app.get('/qr-page', (req, res) => {
+    if (!tokenNaQueryConfere(req)) {
+      return res.status(401).send('Não autorizado');
+    }
+
+    const token = encodeURIComponent(String(req.query.token));
+    res.set('Cache-Control', 'no-store, max-age=0').type('html').send(`<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conectar WhatsApp</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#0b141a;color:#e9edef;margin:0;display:grid;place-items:center;min-height:100vh}
+ main{text-align:center;padding:24px;max-width:520px}
+ img{width:360px;max-width:90vw;background:#fff;padding:12px;border-radius:12px}
+ p{color:#8696a0;line-height:1.45;font-size:15px}
+ .ok{color:#25d366;font-weight:600}
+</style></head><body><main>
+<h1>Conectar WhatsApp</h1>
+<p>WhatsApp → Configurações → Aparelhos conectados → Conectar um aparelho</p>
+<img id="qr" alt="QR do WhatsApp">
+<p id="status">Carregando QR…</p>
+<p>Esta imagem se atualiza sozinha. Se aparecer “Couldn’t link device”, volte a esta página e escaneie o QR atual.</p>
+<script>
+ const img = document.getElementById('qr');
+ const status = document.getElementById('status');
+ const token = ${JSON.stringify(token)};
+ async function atualizar(){
+   try{
+     const r = await fetch('/qr-page-check?token=' + token, {cache:'no-store'});
+     const j = await r.json();
+     if (j.connected){ status.textContent = 'WhatsApp conectado ✓'; status.className='ok'; return; }
+   }catch(e){}
+   img.src = '/qr.png?token=' + token + '&t=' + Date.now();
+   status.textContent = 'QR atualizado às ' + new Date().toLocaleTimeString();
+ }
+ atualizar(); setInterval(atualizar, 3000);
+</script>
+</main></body></html>`);
+  });
+
+  // Estado usado pela página (conectado ou não)
+  app.get('/qr-page-check', (req, res) => {
+    if (!tokenNaQueryConfere(req)) {
+      return res.status(401).json({ ok: false, error: 'Não autorizado' });
+    }
+    res.set('Cache-Control', 'no-store, max-age=0');
+    res.json({ ok: true, connected: estaConectado(), qrPending: Boolean(obterQrPendente()) });
   });
 
   // Pareamento por código (alternativa ao QR, que expira em ~20s)

@@ -262,6 +262,7 @@ export function iniciarConexao({ onQr, onConectado } = {}) {
         conectado = false;
         sock = null;
         iniciando = null;
+        ultimoQr = null; // QR do socket que morreu não vale mais
 
         const codigo = lastDisconnect?.error?.output?.statusCode;
         const motivo = lastDisconnect?.error?.message || 'motivo desconhecido';
