@@ -1,3 +1,5 @@
+name: hub-do-artista-baileys-local
+
 services:
   whatsapp-bridge:
     build:
