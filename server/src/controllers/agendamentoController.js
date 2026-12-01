@@ -88,7 +88,7 @@ export async function criarAgendamento(req, res) {
       throw insertError;
     }
 
-    // Notificar cliente (bridge HTTP direta se configurada, ou fila no Supabase para o worker externo)
+    // Notificar cliente por e-mail (com link wa.me para falar com o administrador) ou via bridge se configurada
     const { whatsappEnviado, emailEnviado } = await notificarCliente({
       solicitacaoId: novaSolicitacao[0].id,
       whatsapp: whatsapp_cliente,
@@ -100,8 +100,7 @@ export async function criarAgendamento(req, res) {
       },
     });
 
-    // Atualizar flags de notificação quando houver confirmação síncrona (bridge ou e-mail).
-    // No modo fila, o worker externo marca `notificacao_whatsapp_enviada = true` após o ACK real.
+    // Atualizar flags de notificação conforme o canal que confirmou o envio
     if (whatsappEnviado || emailEnviado) {
       await supabase
         .from('solicitacoes_agendamento')
@@ -265,7 +264,7 @@ export async function atualizarStatusAgendamento(req, res) {
         console.error('Erro ao bloquear datas:', bloqueioError);
       }
 
-      // Notificar cliente (bridge direta, fila no Supabase ou fallback para e-mail)
+      // Notificar cliente por e-mail (com link wa.me) ou via bridge se configurada
       const { whatsappEnviado, emailEnviado } = await notificarCliente({
         solicitacaoId: Number(id),
         whatsapp: agendamento.whatsapp_cliente,

@@ -141,7 +141,78 @@ export async function sendWhatsAppNotification(whatsapp, data) {
 }
 
 /**
- * Fallback: Enviar notificação via e-mail
+ * Normaliza um número de telefone para o formato internacional usado no `wa.me` (somente dígitos, com DDI 55).
+ * @param {string|number} numero
+ * @returns {string|null}
+ */
+export function normalizarNumeroWhatsApp(numero) {
+  const digitos = String(numero || '').replace(/\D/g, '');
+  if (digitos.length < 10) {
+    return null;
+  }
+  if (digitos.length === 10 || digitos.length === 11) {
+    return `55${digitos}`;
+  }
+  return digitos;
+}
+
+/**
+ * Monta o link `wa.me` do administrador com mensagem pré-preenchida para incluir nos e-mails.
+ * Usa `ADMIN_WHATSAPP` (ou `ARTIST_WHATSAPP`) das variáveis de ambiente.
+ * @param {object} data
+ * @returns {string|null}
+ */
+export function gerarLinkWhatsAppAdmin(data = {}) {
+  const numero = normalizarNumeroWhatsApp(
+    process.env.ADMIN_WHATSAPP || process.env.ARTIST_WHATSAPP || ''
+  );
+  if (!numero) {
+    return null;
+  }
+
+  const datas = formatarDatas(data);
+  const local = data.nome_local || 'local a confirmar';
+  let texto = 'Olá! Gostaria de falar sobre um agendamento no Hub do Artista.';
+
+  switch (data.tipo) {
+    case 'confirmacao_recebimento':
+      texto = `Olá! Fiz uma solicitação de agendamento para ${datas} (${local}) e gostaria de acompanhar por aqui.`;
+      break;
+    case 'confirmacao_agendamento':
+      texto = `Olá! Sobre meu agendamento confirmado para ${datas}:`;
+      break;
+    case 'recusa_agendamento':
+      texto = `Olá! Gostaria de verificar outras datas disponíveis para agendamento.`;
+      break;
+  }
+
+  return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+}
+
+/**
+ * Monta o bloco HTML do botão de WhatsApp para os e-mails, quando `ADMIN_WHATSAPP` estiver configurado.
+ * @param {object} data
+ * @returns {string}
+ */
+const montarBlocoLinkWhatsAppEmail = (data) => {
+  const link = gerarLinkWhatsAppAdmin(data);
+  if (!link) return '';
+  return `
+    <p style="margin-top: 20px;">
+      <a
+        href="${esc(link)}"
+        target="_blank"
+        rel="noopener noreferrer"
+        style="display:inline-block;padding:12px 20px;background-color:#25D366;color:#ffffff;text-decoration:none;border-radius:999px;font-weight:bold;"
+      >
+        Falar no WhatsApp
+      </a>
+    </p>
+  `;
+};
+
+/**
+ * Enviar notificação via e-mail (com link direto para o WhatsApp do administrador, se configurado).
  * @param {string} destinatario - E-mail ou WhatsApp do destinatário
  * @param {object} data - Dados da notificação
  */
@@ -149,6 +220,7 @@ export async function sendEmailFallback(destinatario, data) {
   try {
     let assunto = '';
     let corpo = '';
+    const blocoWhatsApp = montarBlocoLinkWhatsAppEmail(data);
 
     switch (data.tipo) {
       case 'confirmacao_recebimento':
@@ -158,7 +230,8 @@ export async function sendEmailFallback(destinatario, data) {
           <p>Olá! Recebemos seu pedido de agendamento.</p>
           <p><strong>Local:</strong> ${esc(data.nome_local || 'Local a confirmar')}</p>
           <p><strong>Datas:</strong> ${esc(formatarDatas(data))}</p>
-          <p>Seu pedido está em análise e a confirmação chegará pelo WhatsApp.</p>
+          <p>Seu pedido está em análise e avisaremos por e-mail assim que for confirmado.</p>
+          ${blocoWhatsApp}
           <p>Obrigado pelo contato!</p>
         `;
         break;
@@ -167,24 +240,26 @@ export async function sendEmailFallback(destinatario, data) {
         corpo = `
           <h2>Agendamento Confirmado!</h2>
           <p>Seu agendamento está confirmado para: <strong>${esc(formatarDatas(data))}</strong></p>
-          <p>Qualquer ajuste, é só responder a conversa no WhatsApp.</p>
+          <p>Qualquer ajuste, responda este e-mail ou fale diretamente pelo WhatsApp:</p>
+          ${blocoWhatsApp}
           <p>Nos vemos em breve!</p>
         `;
         break;
       case 'recusa_agendamento': {
-        const datas = Array.isArray(data.datas) ? data.datas.join(', ') : data.data;
+        const datas = formatarDatas(data);
         assunto = 'Agendamento Não Confirmado';
         corpo = `
           <h2>Agendamento Não Confirmado</h2>
           <p>Infelizmente não foi possível confirmar seu agendamento para: <strong>${esc(datas)}</strong></p>
           ${data.motivo ? `<p><strong>Motivo:</strong> ${esc(data.motivo)}</p>` : ''}
           <p>Entre em contato conosco para verificar outras datas disponíveis.</p>
+          ${blocoWhatsApp}
         `;
         break;
       }
       default:
         assunto = 'Notificação do Hub do Artista';
-        corpo = '<p>Você recebeu uma notificação do Hub do Artista.</p>';
+        corpo = `<p>Você recebeu uma notificação do Hub do Artista.</p>${blocoWhatsApp}`;
     }
 
     // Se o destinatário é um número de telefone, precisamos de um e-mail
@@ -249,15 +324,14 @@ export async function enfileirarNotificacaoWhatsApp(
 
 /**
  * Orquestra o envio de notificação ao cliente:
- * - Se `WHATSAPP_BRIDGE_URL` estiver configurada, envia direto para a bridge HTTP.
- * - Caso contrário (produção serverless na Vercel), grava na `fila_notificacoes` do Supabase
- *   para o worker externo processar.
- * - Se o envio direto ou o enfileiramento falhar, aciona o fallback por e-mail.
+ * - Se `WHATSAPP_BRIDGE_URL` estiver configurada, tenta enviar via bridge HTTP (com fallback para e-mail).
+ * - Caso contrário (produção serverless na Vercel + Supabase, sem worker externo), envia
+ *   diretamente por e-mail com o link `wa.me` para falar no WhatsApp com o administrador.
  *
  * @param {{ solicitacaoId?: number, whatsapp: string, email?: string|null, dados: object }} params
  * @returns {Promise<{ whatsappEnviado: boolean, emailEnviado: boolean, enfileirado: boolean }>}
  */
-export async function notificarCliente({ solicitacaoId = null, whatsapp, email = null, dados }) {
+export async function notificarCliente({ whatsapp, email = null, dados }) {
   const bridgeUrl = (process.env.WHATSAPP_BRIDGE_URL || '').trim();
 
   if (bridgeUrl) {
@@ -267,19 +341,6 @@ export async function notificarCliente({ solicitacaoId = null, whatsapp, email =
     } catch (whatsappError) {
       console.error('Erro ao enviar WhatsApp via bridge, tentando fallback por e-mail:', whatsappError);
     }
-  } else {
-    try {
-      await enfileirarNotificacaoWhatsApp({
-        solicitacaoId,
-        tipo: dados.tipo,
-        whatsapp,
-        email,
-        payload: dados,
-      });
-      return { whatsappEnviado: false, emailEnviado: false, enfileirado: true };
-    } catch (filaError) {
-      console.error('Erro ao enfileirar WhatsApp, tentando fallback por e-mail:', filaError);
-    }
   }
 
   if (email) {
@@ -287,7 +348,7 @@ export async function notificarCliente({ solicitacaoId = null, whatsapp, email =
       await sendEmailFallback(email, dados);
       return { whatsappEnviado: false, emailEnviado: true, enfileirado: false };
     } catch (emailError) {
-      console.error('Erro no fallback de e-mail:', emailError);
+      console.error('Erro ao enviar notificação por e-mail:', emailError);
     }
   }
 

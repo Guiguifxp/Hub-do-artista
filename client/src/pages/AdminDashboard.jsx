@@ -9,6 +9,7 @@ import {
   Trash2,
   Upload,
   ExternalLink,
+  MessageCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useTheme } from '../hooks/useTheme';
@@ -177,6 +178,30 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
     return d.toLocaleString('pt-BR');
   };
 
+  /**
+   * Monta o link `wa.me` para o administrador abrir conversa com o cliente em 1 clique,
+   * já com uma mensagem pronta conforme o status atual do agendamento.
+   */
+  const gerarLinkWhatsAppCliente = (agendamento) => {
+    const digitos = String(agendamento?.whatsapp_cliente || '').replace(/\D/g, '');
+    if (digitos.length < 10) return null;
+
+    const numero = digitos.length <= 11 ? `55${digitos}` : digitos;
+    const nome = agendamento.nome_cliente || 'tudo bem';
+    const datas = formatarDatas(agendamento.datas_selecionadas);
+    const local = agendamento.nome_local || 'seu evento';
+
+    let texto = `Olá, ${nome}! Sobre sua solicitação de agendamento para ${datas} (${local}):`;
+    if (agendamento.status === 'CONFIRMADO') {
+      texto = `Olá, ${nome}! Seu agendamento para ${datas} (${local}) está confirmado. Qualquer ajuste, podemos combinar por aqui!`;
+    } else if (agendamento.status === 'RECUSADO') {
+      const motivo = agendamento.motivo_cancelamento ? ` (${agendamento.motivo_cancelamento})` : '';
+      texto = `Olá, ${nome}. Sobre sua solicitação de agendamento para ${datas} (${local}): não conseguimos confirmar nessa data${motivo}. Podemos verificar outra data?`;
+    }
+
+    return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+  };
+
   const DetalheItem = ({ label, value, valueClassName = 'text-text-primary' }) => (
     <div>
       <p className="text-text-muted text-sm mb-1">{label}</p>
@@ -328,9 +353,9 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
                             {/* Status real das notificações (flags gravadas pelo back-end) */}
                             <DetalheItem
                               label="Notificação WhatsApp"
-                              value={agendamento.notificacao_whatsapp_enviada ? 'Enviada ✓' : 'Não enviada'}
+                              value={agendamento.notificacao_whatsapp_enviada ? 'Enviada ✓' : 'Manual (botão abaixo)'}
                               valueClassName={
-                                agendamento.notificacao_whatsapp_enviada ? 'text-status-success' : 'text-status-error'
+                                agendamento.notificacao_whatsapp_enviada ? 'text-status-success' : 'text-text-muted'
                               }
                             />
                             <DetalheItem
@@ -353,24 +378,44 @@ function AdminDashboard({ initialTab = 'agendamentos' }) {
                             </div>
                           )}
 
-                          {agendamento.status === 'PENDENTE' && (
-                            <div className="flex gap-2 mt-4">
-                              <button
-                                onClick={() => handleAtualizarStatus(agendamento.id, 'CONFIRMADO')}
-                                className="flex-1 px-4 py-3 rounded-full bg-status-success hover:bg-green-600 text-white font-semibold transition-all flex items-center justify-center gap-2"
-                              >
-                                <Check className="w-4 h-4" />
-                                Confirmar
-                              </button>
-                              <button
-                                onClick={() => handleAtualizarStatus(agendamento.id, 'RECUSADO')}
-                                className="flex-1 px-4 py-3 rounded-full bg-status-error hover:bg-red-600 text-white font-semibold transition-all flex items-center justify-center gap-2"
-                              >
-                                <X className="w-4 h-4" />
-                                Recusar
-                              </button>
-                            </div>
-                          )}
+                          {(() => {
+                            const whatsappLink = gerarLinkWhatsAppCliente(agendamento);
+                            const pendente = agendamento.status === 'PENDENTE';
+                            if (!pendente && !whatsappLink) return null;
+                            return (
+                              <div className="flex flex-wrap gap-2 mt-4">
+                                {pendente && (
+                                  <>
+                                    <button
+                                      onClick={() => handleAtualizarStatus(agendamento.id, 'CONFIRMADO')}
+                                      className="flex-1 min-w-[140px] px-4 py-3 rounded-full bg-status-success hover:bg-green-600 text-white font-semibold transition-all flex items-center justify-center gap-2"
+                                    >
+                                      <Check className="w-4 h-4" />
+                                      Confirmar
+                                    </button>
+                                    <button
+                                      onClick={() => handleAtualizarStatus(agendamento.id, 'RECUSADO')}
+                                      className="flex-1 min-w-[140px] px-4 py-3 rounded-full bg-status-error hover:bg-red-600 text-white font-semibold transition-all flex items-center justify-center gap-2"
+                                    >
+                                      <X className="w-4 h-4" />
+                                      Recusar
+                                    </button>
+                                  </>
+                                )}
+                                {whatsappLink && (
+                                  <a
+                                    href={whatsappLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex-1 min-w-[180px] px-4 py-3 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white font-semibold transition-all flex items-center justify-center gap-2"
+                                  >
+                                    <MessageCircle className="w-4 h-4" />
+                                    Falar no WhatsApp
+                                  </a>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>

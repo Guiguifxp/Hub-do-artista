@@ -2,6 +2,8 @@ import { jest } from '@jest/globals';
 import {
   montarMensagemWhatsApp,
   enfileirarNotificacaoWhatsApp,
+  normalizarNumeroWhatsApp,
+  gerarLinkWhatsAppAdmin,
 } from '../src/services/notificationService.js';
 import { processarItemFila } from '../src/services/whatsappQueueWorker.js';
 
@@ -179,5 +181,36 @@ describe('Fila de notificações WhatsApp (Supabase + Worker)', () => {
     expect(
       updates.some((u) => u.tabela === 'solicitacoes_agendamento' && u.dados.notificacao_email_enviada === true)
     ).toBe(true);
+  });
+});
+
+describe('Link WhatsApp (wa.me) nos e-mails', () => {
+  const adminOriginal = process.env.ADMIN_WHATSAPP;
+
+  afterEach(() => {
+    if (adminOriginal === undefined) {
+      delete process.env.ADMIN_WHATSAPP;
+    } else {
+      process.env.ADMIN_WHATSAPP = adminOriginal;
+    }
+  });
+
+  test('normalizarNumeroWhatsApp adiciona DDI 55 para números brasileiros e rejeita inválidos', () => {
+    expect(normalizarNumeroWhatsApp('(11) 99999-8888')).toBe('5511999998888');
+    expect(normalizarNumeroWhatsApp('5511999998888')).toBe('5511999998888');
+    expect(normalizarNumeroWhatsApp('12345')).toBeNull();
+  });
+
+  test('gerarLinkWhatsAppAdmin retorna null sem ADMIN_WHATSAPP e monta URL wa.me quando configurado', () => {
+    delete process.env.ADMIN_WHATSAPP;
+    expect(gerarLinkWhatsAppAdmin({ tipo: 'confirmacao_recebimento', datas: ['2026-12-10'] })).toBeNull();
+
+    process.env.ADMIN_WHATSAPP = '(11) 99999-8888';
+    const link = gerarLinkWhatsAppAdmin({
+      tipo: 'confirmacao_agendamento',
+      datas: ['2026-12-10'],
+    });
+    expect(link).toContain('https://wa.me/5511999998888?text=');
+    expect(decodeURIComponent(link)).toContain('2026-12-10');
   });
 });
